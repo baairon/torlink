@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Box, Text } from "ink";
-import { COLOR, RULE } from "../theme";
+import { COLOR, RULE, THEME } from "../theme";
 
 interface PanelProps {
   title: string;
@@ -17,22 +17,23 @@ export function Panel({ title, width, focused, count, height, children }: PanelP
   const cap = title.charAt(0).toUpperCase() + title.slice(1);
   const label = count ? `${cap} ${count}` : cap;
   const fill = Math.max(0, w - 5 - label.length);
+  const [leftCorner, rightCorner] = THEME.topCorners;
 
   return (
     <Box flexDirection="column" width={w}>
       <Box>
-        <Text color={color}>{"╭─ "}</Text>
+        <Text color={color}>{`${leftCorner}─ `}</Text>
         <Text bold color={color}>
           {label}
         </Text>
-        <Text color={color}>{` ${"─".repeat(fill)}╮`}</Text>
+        <Text color={color}>{` ${"─".repeat(fill)}${rightCorner}`}</Text>
       </Box>
       <Box
         width={w}
         height={height}
         flexGrow={height ? 0 : 1}
         flexDirection="column"
-        borderStyle="round"
+        borderStyle={THEME.borderStyle}
         borderTop={false}
         borderColor={color}
         paddingX={1}

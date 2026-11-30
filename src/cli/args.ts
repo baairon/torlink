@@ -305,6 +305,11 @@ folders, in natural filename order. Single-file folders are skipped and
 existing playlists are kept. Pass --no-playlist (or set TORLINK_NO_PLAYLIST=1)
 to disable creation; existing playlists remain on disk.
 
+terminal theme (TUI): set TORLINK_THEME to ansi, ocean, forest or sunset.
+Every theme keeps the wordmark gradient; ansi uses terminal palette colours
+and square borders. Unset keeps the default pastel-violet theme unchanged.
+TORLINK_ANSI_COLORS=1 remains an alias for TORLINK_THEME=ansi.
+
 search (no TUI): one JSON document on stdout, with a per-source report under
 "sources". --timeout <dur> caps the whole search (default 45s; e.g. 20s, 2m).
 A source that has not answered by then is reported with code "timeout" and

@@ -18,6 +18,28 @@ torlink is a torrent finder that lives in your terminal, with zero setup and not
 
 That's the only thing you'll type. torlink opens straight to a search bar: search for what you want, paste in a magnet link or a bare infohash, drag a `.torrent` file from your file manager onto the window, or just press Enter on an empty box to browse the curated library. From there it's all keypresses, nothing to memorize, and `?` brings up the full list anytime.
 
+Prefer another calm colour theme? Choose `ansi`, `ocean`, `forest`, or `sunset` when you launch torlink. On Linux or macOS:
+
+```sh
+TORLINK_THEME=ocean npx torlnk
+```
+
+In PowerShell on Windows:
+
+```powershell
+$env:TORLINK_THEME = "ocean"
+npx torlnk
+```
+
+Or in Command Prompt:
+
+```bat
+set "TORLINK_THEME=ocean"
+npx torlnk
+```
+
+Every theme keeps the wordmark's static gradient. `ansi` maps the colour roles and gradient stops to your terminal palette and uses square borders. Without `TORLINK_THEME`, the default pastel-violet theme stays exactly the same. The earlier `TORLINK_ANSI_COLORS=1` switch remains supported as an alias for `TORLINK_THEME=ansi`; named values are accepted there too for compatibility.
+
 ## Finding something
 
 Type what you're looking for and press Enter. Results stream in from every source as they answer, tagged with size and how many people are sharing each one, so you can see what'll come down fast. Arrow to a result and press `d` to save it, or press space on several rows and then `d` to download them together. `shift+d` picks a folder for the current result or marked batch.

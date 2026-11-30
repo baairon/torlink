@@ -2,9 +2,7 @@ import { Box, Text } from "ink";
 import { COL_GAP, FRAME, KEY_W, pickLayout } from "../helpLayout";
 import { HELP_GROUPS } from "../keymap";
 import { useStore } from "../store";
-import { COLOR, ICON, RULE, lerpHex } from "../theme";
-
-const CARD_BORDER = lerpHex(COLOR.accent, RULE, 0.55);
+import { CARD_BORDER, COLOR, ICON, THEME } from "../theme";
 
 const FOOT_FULL = "Your downloaded files always stay on disk.";
 
@@ -21,7 +19,7 @@ export function HelpOverlay() {
       flexDirection="column"
       alignSelf="flex-start"
       width={width}
-      borderStyle="round"
+      borderStyle={THEME.borderStyle}
       borderColor={CARD_BORDER}
       paddingX={1}
       paddingY={short ? 0 : 1}

@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { Text } from "ink";
-import { COLOR, RULE, lerpHex } from "../theme";
+import { COLOR, RULE, THEME, lerpHex } from "../theme";
 import { SHEEN_PEAK, SHEEN_TICK_MS, sheenCenter, sheenIntensity, sheenPeriod } from "../sheen";
 
-const DEEP = "#7c5cd6";
+const DEEP = THEME.logoBase ?? "#7c5cd6";
 
 interface Run {
   color: string;
@@ -50,7 +50,7 @@ export function ProgressBar({
 
   const [tick, setTick] = useState(0);
   useEffect(() => {
-    if (!animate) return;
+    if (!animate || !THEME.gradient) return;
     const timer = setInterval(() => setTick((v) => v + 1), SHEEN_TICK_MS);
     timer.unref?.();
     return () => clearInterval(timer);
@@ -59,6 +59,17 @@ export function ProgressBar({
   const track = empty > 0 ? <Text color={RULE}>{"░".repeat(empty)}</Text> : null;
 
   if (filled === 0) return <Text>{track}</Text>;
+
+  // Named ANSI colours cannot be interpolated, and doing so would defeat the
+  // terminal palette opt-in. Keep the bar solid in that mode.
+  if (!THEME.gradient) {
+    return (
+      <Text>
+        <Text color={color}>{"█".repeat(filled)}</Text>
+        {track}
+      </Text>
+    );
+  }
 
   if (!animate) {
     const deep = lerpHex(color, "#000000", 0.3);

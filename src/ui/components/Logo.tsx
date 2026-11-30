@@ -1,14 +1,18 @@
 import { Box, Text } from "ink";
 import { LOGO_LINES, SPROUT_CELLS } from "../logo";
-import { COLOR, lerpHex } from "../theme";
+import { COLOR, THEME, lerpHex } from "../theme";
 
 const HIGHLIGHT = "#ffffff";
 const TOP = COLOR.bright;
-const BASE = "#7c5cd6";
-const SHADE = "#4c3a8a";
-const SPROUT_COLOR = "#5ae87a";
+const BASE = THEME.logoBase ?? "#7c5cd6";
+const SHADE = THEME.logoShade ?? "#4c3a8a";
+const SPROUT_COLOR = THEME.sprout ?? "#5ae87a";
 
 function getSheen(t: number): string {
+  if (THEME.logoStops) {
+    const i = Math.min(THEME.logoStops.length - 1, Math.floor(t * THEME.logoStops.length));
+    return THEME.logoStops[i]!;
+  }
   if (t < 0.15) return lerpHex(HIGHLIGHT, TOP, t / 0.15);
   if (t < 0.4) return lerpHex(TOP, COLOR.accent, (t - 0.15) / 0.25);
   if (t < 0.7) return lerpHex(COLOR.accent, BASE, (t - 0.4) / 0.3);
