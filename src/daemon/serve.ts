@@ -10,6 +10,7 @@
 import http from "node:http";
 import { startRuntime, addInput, type Runtime } from "./runtime";
 import { magnetFromTorrentBytes } from "../sources/torrentFile";
+import { isInfoHash, normalizeInfoHash } from "../sources/magnet";
 import { startSeedReaper } from "./seed-reaper";
 import { LOOPBACK_HOSTS, isAuthorized, hostHeaderOk, localRequestOk } from "./auth";
 import { parseDuration } from "../util/duration";
@@ -100,6 +101,23 @@ export function extractMagnet(bodyText: string): string | null {
     }
   }
   return raw;
+}
+
+// The info hash a JSON body names beside its link. A search row posted as it
+// came carries both, and the link is then held to the hash (AddInputOptions).
+export function extractClaimedHash(bodyText: string): string | null {
+  const raw = bodyText.trim();
+  if (!raw.startsWith("{")) return null;
+  try {
+    const obj = JSON.parse(raw) as Record<string, unknown>;
+    if (typeof obj.link !== "string" || !obj.link.trim()) return null;
+    const val = [obj.infohash, obj.infoHash, obj.hash].find(
+      (v) => typeof v === "string" && isInfoHash(v.trim()),
+    );
+    return typeof val === "string" ? normalizeInfoHash(val.trim()) : null;
+  } catch {
+    return null;
+  }
 }
 
 // The optional per-torrent seed limit on /add and /control: a `seedTime` field
@@ -224,6 +242,8 @@ function statusPayload(runtime: Runtime): Record<string, unknown> {
     progress: it.progress,
     peers: it.peers,
     speed: it.speed,
+    // What a private torrent's tracker said when it turned an announce down.
+    ...(it.status === "downloading" && it.trackerError ? { trackerError: it.trackerError } : {}),
     ...(it.seedTimeMs !== undefined ? { seedTimeMs: it.seedTimeMs } : {}),
   }));
   const history = new Map(runtime.queue.getHistory().map((h) => [h.id, h]));
@@ -235,6 +255,7 @@ function statusPayload(runtime: Runtime): Record<string, unknown> {
       status: s.status,
       peers: s.peers,
       uploaded: s.uploaded,
+      ...(s.status === "seeding" && s.trackerError ? { trackerError: s.trackerError } : {}),
       // Only a torrent's own limit is reported; a daemon-wide --seed-time is
       // the caller's to know. seedUntil is when that own limit falls due.
       ...(h?.seedTimeMs !== undefined
@@ -331,7 +352,8 @@ export async function handleApi(
     if (!magnet) {
       return { status: 400, body: { error: "missing magnet, info hash, torrent link or .torrent" } };
     }
-    const outcome = await addInput(runtime, magnet, addOptions);
+    const expect = extractClaimedHash(bodyText);
+    const outcome = await addInput(runtime, magnet, { ...addOptions, ...(expect ? { expect } : {}) });
     if (outcome === "invalid") {
       return { status: 400, body: { error: "invalid magnet, info hash or torrent link" } };
     }

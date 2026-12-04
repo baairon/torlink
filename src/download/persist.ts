@@ -1,7 +1,7 @@
 import { promises as fs, mkdirSync, writeFileSync, renameSync, existsSync, rmSync } from "node:fs";
 import path from "node:path";
 import { queueFile, seedsFile, torrentsDir } from "../config/paths";
-import { serializeWrites, writeJsonAtomic } from "../util/atomic";
+import { OWNER_ONLY, serializeWrites, writeJsonAtomic } from "../util/atomic";
 import type { ParsedMagnet } from "../sources/magnet";
 import type { QueueItem } from "./types";
 
@@ -15,7 +15,7 @@ export function saveQueueSync(items: QueueItem[]): void {
   try {
     mkdirSync(path.dirname(queueFile), { recursive: true });
     const tmp = `${queueFile}.sync.tmp`;
-    writeFileSync(tmp, JSON.stringify(items, null, 2), "utf8");
+    writeFileSync(tmp, JSON.stringify(items, null, 2), { encoding: "utf8", mode: OWNER_ONLY });
     renameSync(tmp, queueFile);
   } catch {}
 }
@@ -59,7 +59,7 @@ export function saveSeedsSync(records: SeedRecord[]): void {
   try {
     mkdirSync(path.dirname(seedsFile), { recursive: true });
     const tmp = `${seedsFile}.sync.tmp`;
-    writeFileSync(tmp, JSON.stringify(records, null, 2), "utf8");
+    writeFileSync(tmp, JSON.stringify(records, null, 2), { encoding: "utf8", mode: OWNER_ONLY });
     renameSync(tmp, seedsFile);
   } catch {}
 }
@@ -88,7 +88,7 @@ export async function saveTorrentMeta(id: string, data: Uint8Array): Promise<voi
     await fs.mkdir(torrentsDir, { recursive: true });
     const file = torrentMetaPath(id);
     const tmp = `${file}.tmp`;
-    await fs.writeFile(tmp, data);
+    await fs.writeFile(tmp, data, { mode: OWNER_ONLY });
     await fs.rename(tmp, file);
   } catch {}
 }

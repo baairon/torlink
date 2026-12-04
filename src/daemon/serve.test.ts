@@ -6,6 +6,7 @@ import {
   handleApi,
   isAuthorized,
   extractMagnet,
+  extractClaimedHash,
   extractTorrentBytes,
   extractSeedTime,
   parseControl,
@@ -30,6 +31,17 @@ describe("isAuthorized", () => {
   it("rejects a missing or wrong token", () => {
     expect(isAuthorized("s3cret", undefined)).toBe(false);
     expect(isAuthorized("s3cret", "Bearer nope")).toBe(false);
+  });
+});
+
+describe("extractClaimedHash", () => {
+  it("reads the info hash a row names beside its link, and only beside one", () => {
+    const link = "https://index.example/dl/1?key=s3cret";
+    expect(extractClaimedHash(JSON.stringify({ infoHash: HASH.toUpperCase(), magnet: "", link }))).toBe(HASH);
+    expect(extractClaimedHash(JSON.stringify({ infoHash: "", magnet: "", link }))).toBeNull();
+    expect(extractClaimedHash(JSON.stringify({ infoHash: HASH }))).toBeNull();
+    expect(extractClaimedHash(MAGNET)).toBeNull();
+    expect(extractClaimedHash("{bad json")).toBeNull();
   });
 });
 

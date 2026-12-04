@@ -12,6 +12,7 @@ import {
   type NetworkOptions,
   type NetworkStatus,
 } from "./network";
+import { cleanText, truncate } from "../util/format";
 
 export interface TorrentProgress {
   progress: number;
@@ -44,6 +45,9 @@ export interface AddHandlers {
   onReady?: () => void;
   onDone?: () => void;
   onError?: (message: string) => void;
+  // Private torrents only: what a tracker said when it turned an announce
+  // down, cleaned for a row (trackerReason), or null once one is accepted.
+  onTracker?: (refusal: string | null) => void;
 }
 
 export interface EngineOptions extends NetworkOptions {
@@ -87,6 +91,60 @@ export const RESUME_SETTLE_MS = 3000;
 
 export function message(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
+}
+
+// How long quitting waits for the stops of private torrents to reach their
+// trackers.
+const STOP_WAIT_MS = 1500;
+
+// Set when an engine went down with a private torrent live: settles once its
+// client has let go, or after STOP_WAIT_MS. A ratio is kept from what those
+// stops report, so the process waits on this before it exits.
+let leaving: Promise<void> | null = null;
+
+export function stopsInFlight(): Promise<void> | null {
+  return leaving;
+}
+
+// webtorrent announces "stopped" only after it has marked the torrent
+// destroyed, and from then on its totals read as zero: whatever was uploaded
+// since the last regular announce is never reported. So the stop is sent from
+// here first, while the totals are live, and the library's own is kept from
+// following it with the zeros.
+export function announceStop(torrent: Torrent): void {
+  try {
+    const tracker = torrent.discovery?.tracker;
+    if (!tracker) return;
+    tracker.stop();
+    tracker.stop = () => {};
+  } catch {}
+}
+
+// A torrent that was whole when it started has nothing to report as finished,
+// and webtorrent would announce "completed" on every start of a seed. Called
+// from the done handler, which webtorrent runs just before that announce.
+export function muteRepeatCompleted(torrent: Torrent): void {
+  try {
+    if (!torrent.received && torrent.discovery) torrent.discovery.complete = () => {};
+  } catch {}
+}
+
+// Warnings webtorrent raises that no tracker had a part in.
+const NOT_TRACKER = /^Piece \d+|web seed|xs param/i;
+
+// What a tracker said when it turned an announce down, cleaned for a row. The
+// raw text names the announce address, and a tracker's own words can repeat
+// the request; both carry the passkey, so every word that could be part of an
+// address or a query is dropped.
+export function trackerReason(raw: string): string {
+  const status = raw.match(/Non-200 response code (\d{3})/i)?.[1];
+  if (status) return `tracker returned ${status}`;
+  const words = raw
+    .split(/\s+/)
+    .filter((word) => !/[/=%]/.test(word))
+    .join(" ")
+    .replace(/[\s:;,.]+$/, "");
+  return words ? truncate(cleanText(words), 40) : "tracker refused";
 }
 
 export function applyNetworkPatch(current: NetworkOptions, patch: NetworkPatch): NetworkOptions {
@@ -211,11 +269,7 @@ export class TorrentEngine {
   private teardownClient(): void {
     const client = this.client;
     this.client = null;
-    for (const t of this.torrents.values()) {
-      try {
-        t.destroy();
-      } catch {}
-    }
+    for (const t of this.torrents.values()) this.drop(t);
     this.torrents.clear();
     if (!client) return;
     this.pendingTeardowns++;
@@ -284,24 +338,29 @@ export class TorrentEngine {
       // uTP socket instead, which is why the dependency is on 3.x. The opt-out
       // stays for anyone who wants TCP-only peers.
       //
+      // LSD is off for everyone. It multicasts a torrent's info hash on the
+      // local network the moment it starts, and webtorrent runs it for private
+      // torrents as well, whose peers are the tracker's alone to give (BEP 27);
+      // there is no switch for one torrent.
+      //
       // Bound to an interface (#164), anything that would talk through another
-      // one stays off: LSD is LAN multicast; UPnP and NAT-PMP map ports on
-      // whatever gateway the default route has, and would fight the mapping
-      // the interface's owner keeps alive; WebRTC gathers ICE candidates from
-      // every interface in native code the bind shim cannot reach. The uTP
-      // socket is bound natively as well, and when that patch is unavailable
-      // uTP stays off rather than open on every interface.
+      // one stays off: UPnP and NAT-PMP map ports on whatever gateway the
+      // default route has, and would fight the mapping the interface's owner
+      // keeps alive; WebRTC gathers ICE candidates from every interface in
+      // native code the bind shim cannot reach. The uTP socket is bound
+      // natively as well, and when that patch is unavailable uTP stays off
+      // rather than open on every interface.
       const bound = this.net.interface !== undefined;
       // webtorrent 3 opens every outgoing peer with an encrypted handshake by
       // default, which plaintext-only peers (torlink 1.10 among them) refuse.
       // 1.10 never encrypted, so neither does this.
       const opts = {
         secure: 0 as const,
+        lsd: false,
         ...(this.net.peerPort ? { torrentPort: this.net.peerPort } : {}),
         ...(this.net.dhtPort ? { dhtPort: this.net.dhtPort } : {}),
         ...(bound
           ? {
-              lsd: false,
               natUpnp: false,
               natPmp: false,
               tracker: { wrtc: false },
@@ -372,13 +431,20 @@ export class TorrentEngine {
     this.attach(id, reg);
   }
 
+  // Every torrent leaves the client through here, so its tracker always hears
+  // the stop with the real totals (announceStop).
+  private drop(torrent: Torrent): void {
+    announceStop(torrent);
+    try {
+      torrent.destroy();
+    } catch {}
+  }
+
   private attach(id: string, reg: Registration): void {
     const existing = this.torrents.get(id);
     if (existing) {
       this.torrents.delete(id);
-      try {
-        existing.destroy();
-      } catch {}
+      this.drop(existing);
     }
 
     let torrent: Torrent;
@@ -414,6 +480,7 @@ export class TorrentEngine {
       handlers.onReady?.();
     });
     torrent.on("done", () => {
+      muteRepeatCompleted(torrent);
       // A finished torrent is a complete, verified torrent: keep it alive so it
       // can seed. The queue owns its lifetime from here (remove/destroy).
       handlers.onDone?.();
@@ -424,10 +491,18 @@ export class TorrentEngine {
       // must not quietly bring it back.
       if (this.registry.get(id) === reg) this.registry.delete(id);
       if (this.torrents.get(id) === torrent) this.torrents.delete(id);
-      try {
-        torrent.destroy();
-      } catch {}
+      this.drop(torrent);
     });
+    // The tracker is a private torrent's only way to peers, so a refusal is
+    // the whole reason it sits with none. A public one has the DHT, and dead
+    // trackers on its list are ordinary.
+    if (reg.private) {
+      torrent.on("warning", (err: unknown) => {
+        const raw = message(err);
+        if (!NOT_TRACKER.test(raw)) handlers.onTracker?.(trackerReason(raw));
+      });
+      torrent.on("trackerAnnounce", () => handlers.onTracker?.(null));
+    }
   }
 
   // The TCP port the client accepts incoming peers on (diagnostics / tests).
@@ -524,11 +599,7 @@ export class TorrentEngine {
     this.registry.delete(id);
     const t = this.torrents.get(id);
     this.torrents.delete(id);
-    if (t) {
-      try {
-        t.destroy();
-      } catch {}
-    }
+    if (t) this.drop(t);
   }
 
   destroy(): void {
@@ -536,17 +607,36 @@ export class TorrentEngine {
     this.stopGuard?.();
     this.stopGuard = null;
     this.clearResume();
+    // The stops go out now, while the totals are live. A private torrent among
+    // them is what quitting waits for (stopsInFlight).
+    let owed = false;
+    for (const [id, t] of this.torrents) {
+      announceStop(t);
+      if (this.registry.get(id)?.private) owed = true;
+    }
     this.registry.clear();
     this.torrents.clear();
     // Never block shutdown on webtorrent's async teardown: hand off the client
     // destroy to a later tick and let the OS reclaim sockets if we exit first.
     const client = this.client;
     this.client = null;
-    if (client) {
+    if (!client) return;
+    const gone = new Promise<void>((resolve) => {
       setImmediate(() => {
         try {
-          client.destroy();
-        } catch {}
+          client.destroy(() => resolve());
+        } catch {
+          resolve();
+        }
+      });
+    });
+    if (owed) {
+      leaving = new Promise<void>((resolve) => {
+        const limit = setTimeout(resolve, STOP_WAIT_MS);
+        void gone.then(() => {
+          clearTimeout(limit);
+          resolve();
+        });
       });
     }
   }

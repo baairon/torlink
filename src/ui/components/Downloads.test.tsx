@@ -136,3 +136,20 @@ describe("Downloads queued rows", () => {
     expect(lineWith(u, "kubuntu 25.10")).toContain("·");
   });
 });
+
+describe("Downloads and a private torrent its tracker turned down", () => {
+  it("shows what the tracker said in place of numbers that will not come", async () => {
+    const refused: QueueItem = {
+      ...activeItem("q9", "closed release"),
+      speed: 0,
+      peers: 0,
+      eta: undefined,
+      private: true,
+      trackerError: "tracker returned 403",
+    };
+    const u = mount([refused, activeItem("q1", "fedora workstation 42 iso")], []);
+    // The numbers sit on the line under the name.
+    await vi.waitFor(() => expect(lineWith(u, "tracker returned 403")).toContain("40%"));
+    expect(u.frame().split("tracker returned").length).toBe(2);
+  });
+});

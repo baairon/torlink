@@ -1,7 +1,7 @@
 import { promises as fs } from "node:fs";
 import parseTorrent from "parse-torrent";
 import { localhostAsAddress } from "../util/bind";
-import { USER_AGENT } from "../util/net";
+import { readCapped, USER_AGENT } from "../util/net";
 import { buildMagnet, parseMagnet, type ParsedMagnet } from "./magnet";
 
 // A .torrent is metadata, not payload: even a torrent with tens of thousands of
@@ -66,27 +66,6 @@ export const LINK_TIMEOUT_MS = 45_000;
 
 const MAX_HOPS = 5;
 
-// Read a body up to the cap and no further. Nothing says the address really
-// leads to a .torrent until the bytes have been parsed, so nothing larger than
-// one is ever held.
-async function readCapped(res: Response): Promise<Uint8Array | null> {
-  const reader = res.body?.getReader();
-  if (!reader) return null;
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.length;
-    if (size > MAX_TORRENT_BYTES) {
-      await reader.cancel().catch(() => {});
-      return null;
-    }
-    chunks.push(value);
-  }
-  return new Uint8Array(Buffer.concat(chunks));
-}
-
 // Follow a row's link (TorrentResult.link) to its torrent, when that row is
 // added. The address answers with the .torrent itself, or passes on to a
 // magnet link, and either is the answer. One request per hop and no retry: at
@@ -108,6 +87,13 @@ export async function readTorrentLink(
 
   let url = link;
   for (let hop = 0; hop <= MAX_HOPS; hop++) {
+    if (!URL.canParse(url)) throw silent();
+    // fetch refuses an address with a login in it outright, which would read
+    // as a site that did not answer.
+    const at = new URL(url);
+    if (at.username || at.password) {
+      throw new Error("the torrent link carries a login, which torlink does not send");
+    }
     let res: Response;
     try {
       res = await fetch(localhostAsAddress(url), {
@@ -134,9 +120,11 @@ export async function readTorrentLink(
       await res.body?.cancel().catch(() => {});
       throw new Error(`the torrent link returned ${res.status}`);
     }
+    // Nothing says the address really leads to a .torrent until the bytes have
+    // been parsed, so nothing larger than one is ever held.
     let bytes: Uint8Array | null;
     try {
-      bytes = await readCapped(res);
+      bytes = await readCapped(res, MAX_TORRENT_BYTES);
     } catch {
       throw silent();
     }

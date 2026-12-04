@@ -13,7 +13,12 @@ import { sortResults, nextSort, sortLabel, sortArrow, type Sort, type SortField 
 import { filterResults } from "../filter";
 import { COLOR, GUTTER, ICON, sourceStyle } from "../theme";
 import { cleanText, formatBytes, formatCount, formatRelative, stripControl, truncate } from "../../util/format";
-import { LINK_KEY, type Source, type TorrentResult } from "../../sources/types";
+import {
+  CUSTOM_SOURCE_PREFIX,
+  LINK_KEY,
+  type Source,
+  type TorrentResult,
+} from "../../sources/types";
 
 type Mode = "list" | "search" | "detail" | "filter";
 
@@ -345,6 +350,21 @@ export function Results() {
     return codes.length ? ` (${codes.join(", ")})` : "";
   };
 
+  // What the user's own indexers said when they failed, name first. A built-in
+  // source that is down is only counted, but an indexer with a wrong key, or
+  // an answer torlink cannot read, would otherwise look just like one with no
+  // matches. The wording is feed.ts's, which never carries the address.
+  const ownFailures = (sources: readonly Source[]): string[] =>
+    sources
+      .filter((s) => s.id.startsWith(CUSTOM_SOURCE_PREFIX))
+      .map((s) => search.perSource[s.id]?.error)
+      .filter((error): error is string => Boolean(error));
+  // Empty when none failed: cleanText would give an empty string a name.
+  const worded = (failures: string[]): string =>
+    failures.length > 0 ? cleanText(failures.join(", ")) : "";
+  // The status is one row inside the panel: what does not fit is cut.
+  const statusRoom = Math.max(24, contentWidth - 4);
+
   const sortNote = sort === "none" ? "" : `  ${ICON.dot} sort: ${sortLabel(sort)}`;
   const filterNote = hideDead ? `  ${ICON.dot} alive only` : "";
   const head = browsing
@@ -395,16 +415,35 @@ export function Results() {
           );
         }
       }
-      if (search.results.length > 0 && activeCat?.group)
-        return <Text dimColor>{`No ${activeCat.label.toLowerCase()} results yet. Try another tab or a search.`}</Text>;
+      // An empty tab with one of its own indexers failed says which, and why.
+      const own = worded(ownFailures(tabSources));
+      const elsewhere = search.results.length > 0 && activeCat?.group;
+      const none = elsewhere
+        ? `No ${activeCat.label.toLowerCase()} results yet.${own ? "" : " Try another tab or a search."}`
+        : browsing
+          ? "Nothing new right now."
+          : `No results for "${truncate(query, 28)}".`;
+      if (!own) return <Text dimColor>{none}</Text>;
       return (
-        <Text dimColor>
-          {browsing ? "Nothing new right now." : `No results for "${truncate(query, 28)}".`}
+        <Text>
+          <Text dimColor>{none}</Text>
+          <Text color={COLOR.warn}>{`  ${truncate(own, Math.max(8, statusRoom - none.length - 2))}`}</Text>
         </Text>
       );
     }
-    const note = erroredCount > 0 ? `  (${erroredCount} source${erroredCount === 1 ? "" : "s"} down)` : "";
-    return <Text dimColor>{`${head}${note}${sortNote}${filterNote}`}</Text>;
+    const tail = `${sortNote}${filterNote}`;
+    if (erroredCount === 0) return <Text dimColor>{`${head}${tail}`}</Text>;
+    const failed = ownFailures(SOURCES);
+    const own = worded(failed);
+    // The count is for sources that say nothing more: when every one that is
+    // down is the user's own, what they said stands alone. With no room to say
+    // it, the count is what is left.
+    const counted = `${erroredCount} source${erroredCount === 1 ? "" : "s"} down`;
+    const alone = failed.length === erroredCount;
+    const room = statusRoom - head.length - tail.length - (alone ? 4 : counted.length + 6);
+    const said = own && room >= 8 ? truncate(own, room) : "";
+    const note = said ? (alone ? said : `${counted}: ${said}`) : counted;
+    return <Text dimColor>{`${head}  (${note})${tail}`}</Text>;
   };
 
   const sortMark = (field: SortField, label: string): ReactNode => {

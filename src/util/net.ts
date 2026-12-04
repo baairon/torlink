@@ -22,6 +22,27 @@ export class HttpError extends Error {
 
 export const RETRY_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
 
+// Read a body up to a cap and no further: null once it runs past the cap,
+// with the rest left unread. An address the user gave, or one a feed gave, can
+// answer with anything.
+export async function readCapped(res: Response, max: number): Promise<Uint8Array | null> {
+  const reader = res.body?.getReader();
+  if (!reader) return new Uint8Array();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > max) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  return new Uint8Array(Buffer.concat(chunks));
+}
+
 const DEFAULT_RETRIES = 5;
 const DEFAULT_BASE_MS = 500;
 const DEFAULT_CAP_MS = 20000;

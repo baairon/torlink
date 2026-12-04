@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { localhostAsAddress } from "../util/bind";
-import { fetchResilient, HttpError, USER_AGENT } from "../util/net";
+import { decodeText } from "../util/decode";
+import { fetchResilient, HttpError, readCapped, USER_AGENT } from "../util/net";
 import { cleanText, parseSize, parseUnixSeconds, truncate } from "../util/format";
 import { buildMagnet, normalizeInfoHash, parseMagnet, type ParsedMagnet } from "./magnet";
 import {
@@ -42,6 +43,10 @@ export const FEED_TIMEOUT_MS = 45_000;
 
 // One page's worth, the same ceiling the built-in sources keep.
 const MAX_ROWS = 100;
+
+// A page of rows is tens of kilobytes; nothing an indexer answers a search
+// with comes near this.
+const MAX_FEED_MB = 8;
 
 export interface FeedSourceOptions {
   id: SourceId;
@@ -169,24 +174,46 @@ function sizeOf(fields: Field[], magnet: string): number {
   return Number(magnet.match(/[?&]xl=(\d+)/)?.[1] ?? 0);
 }
 
+// How a .torrent address may begin: with http(s), or, when the feed's own
+// address is known, with no scheme at all (relative to the feed).
+const ABSOLUTE = "https?://";
+const OR_RELATIVE = "(?:https?://|(?![a-z][a-z0-9+.-]*:))";
+const fileAddress = (lead: string): { typed: RegExp; link: RegExp } => ({
+  typed: new RegExp(`^${lead}\\S+$`, "i"),
+  link: new RegExp(`^${lead}[^\\s?#]+\\.torrent(?:[?#]\\S*)?$`, "i"),
+});
+const FILE_ABSOLUTE = fileAddress(ABSOLUTE);
+const FILE_OR_RELATIVE = fileAddress(OR_RELATIVE);
+
 // The row's own .torrent file: what an element typed as a torrent points at,
 // else a link whose path ends in .torrent. A link to a page is neither.
-function torrentFileOf(fields: Field[]): string | undefined {
-  return (
-    pick(fields, new RegExp(`^${TORRENT_FILE}$`), /^https?:\/\/\S+$/i) ??
-    pick(fields, /^(link|url|href)$/, /^https?:\/\/[^\s?#]+\.torrent(?:[?#]\S*)?$/i)
-  );
+function torrentFileOf(fields: Field[], base?: string): string | undefined {
+  const shape = base === undefined ? FILE_ABSOLUTE : FILE_OR_RELATIVE;
+  const raw =
+    pick(fields, new RegExp(`^${TORRENT_FILE}$`), shape.typed) ??
+    pick(fields, /^(link|url|href)$/, shape.link);
+  if (raw === undefined || /^https?:\/\//i.test(raw)) return raw;
+  return URL.canParse(raw, base) ? new URL(raw, base).href : undefined;
 }
 
-function toResult(item: string, source: SourceId): TorrentResult | null {
-  const fields = fieldsOf(item);
+// An item cut at the first CDATA that never closes, for reading its fields.
+// Nothing after that point can be told from text, and every pattern that reads
+// a CDATA section would run to the end of the item looking for the close, once
+// per opening. A magnet link is still looked for in the whole item.
+function closed(item: string): string {
+  const stray = item.indexOf("<![CDATA[", item.lastIndexOf("]]>") + 1);
+  return stray === -1 ? item : item.slice(0, stray);
+}
+
+function toResult(item: string, source: SourceId, base?: string): TorrentResult | null {
+  const fields = fieldsOf(closed(item));
   const title = pick(fields, /^title$/);
 
   let id: (ParsedMagnet & { link?: string }) | null = magnetIn(item);
   if (!id) {
     const hash = pick(fields, /hash|btih/, /^([a-f0-9]{40}|[a-z2-7]{32})$/i);
     const infoHash = hash === undefined ? undefined : normalizeInfoHash(hash);
-    const link = torrentFileOf(fields);
+    const link = torrentFileOf(fields, base);
     if (link !== undefined) {
       // Added through its file even when the feed gives an info hash too. A
       // magnet built from the bare hash would announce it to the public
@@ -223,7 +250,31 @@ function toResult(item: string, source: SourceId): TorrentResult | null {
   };
 }
 
-const ITEM = /<(item|entry)(?:\s[^>]*)?>([\s\S]*?)<\/\1\s*>/gi;
+// The inside of every item or entry, in order. One lazy pattern over the whole
+// document would read to its end again for each opening tag that never
+// closes, which a broken feed stretches from milliseconds into minutes with
+// the whole app waiting on it. This reads the document once: a kind of row
+// with no close left ahead is not looked for again.
+function* itemsOf(document: string): Generator<string> {
+  // Past the last ">" no tag can end.
+  const xml = document.slice(0, document.lastIndexOf(">") + 1);
+  const open = /<(item|entry)(?:\s[^>]*)?>/gi;
+  const unclosed = new Set<string>();
+  for (let m = open.exec(xml); m; m = open.exec(xml)) {
+    const tag = m[1]!.toLowerCase();
+    if (unclosed.has(tag)) continue;
+    const close = new RegExp(`</${tag}\\s*>`, "gi");
+    close.lastIndex = open.lastIndex;
+    const end = close.exec(xml);
+    if (!end) {
+      unclosed.add(tag);
+      continue;
+    }
+    yield xml.slice(open.lastIndex, end.index);
+    open.lastIndex = close.lastIndex;
+  }
+}
+
 const FEED_ROOT = /<(rss|feed|rdf:rdf|channel)[\s>]/i;
 
 export interface ReadFeed extends FeedReport {
@@ -233,14 +284,15 @@ export interface ReadFeed extends FeedReport {
   results: TorrentResult[];
 }
 
-// Pure and exported so the reading is tested without a request.
-export function readFeed(xml: string, source: SourceId): ReadFeed {
+// Pure and exported so the reading is tested without a request. `base` is the
+// address the feed came from, for a row whose .torrent address is relative.
+export function readFeed(xml: string, source: SourceId, base?: string): ReadFeed {
   const byHash = new Map<string, TorrentResult>();
   let read = 0;
   let skipped = 0;
-  for (const m of xml.matchAll(ITEM)) {
+  for (const item of itemsOf(xml)) {
     read += 1;
-    const row = toResult(m[2]!, source);
+    const row = toResult(item, source, base);
     if (!row) skipped += 1;
     else if (!byHash.has(row.infoHash)) byHash.set(row.infoHash, row);
   }
@@ -251,19 +303,29 @@ export function readFeed(xml: string, source: SourceId): ReadFeed {
 
 // What a document that is not a feed says about itself, when it says anything:
 // an error element with a description. Printed, so it is cleaned and cut, and
-// whatever it repeats from the request's query is taken out: that is where a
-// key travels.
+// whatever it repeats from the request is taken out: a key travels in the
+// query, or as a long segment of the path.
 function complaintIn(xml: string, url: string): string {
   const attrs = xml.match(/<error\b([^>]*)>/i)?.[1] ?? "";
   for (const a of attrs.matchAll(ATTR)) {
     if (local(a[1]!) !== "description") continue;
     let text = decodeEntities(a[2] ?? a[3] ?? "").trim();
-    for (const value of new URL(url).searchParams.values()) {
-      if (value.length >= 4) text = text.split(value).join("…");
-    }
+    const asked = new URL(url);
+    const keys = [
+      ...[...asked.searchParams.values()].filter((value) => value.length >= 4),
+      ...asked.pathname.split("/").filter((segment) => segment.length >= 16),
+    ];
+    for (const key of keys) text = text.split(key).join("…");
     if (text) return `: ${truncate(cleanText(text), 80)}`;
   }
   return "";
+}
+
+// The encoding a feed names for itself in its XML declaration. Read from the
+// bytes: every encoding this can tell apart spells the declaration in ASCII.
+function declaredEncoding(body: Uint8Array): string | undefined {
+  const head = Buffer.from(body.subarray(0, 200)).toString("latin1");
+  return head.match(/^\s*<\?xml\b[^>]*?\bencoding\s*=\s*["']([^"']+)["']/i)?.[1];
 }
 
 // Every failure is reworded here, by label alone. The URL can hold a key, and
@@ -278,7 +340,8 @@ async function search(
   const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
 
   let status = 0;
-  let xml: string;
+  let contentType: string | null = null;
+  let body: Uint8Array | null;
   try {
     const res = await fetchResilient(localhostAsAddress(url), {
       headers: { "User-Agent": USER_AGENT },
@@ -290,7 +353,8 @@ async function search(
       await res.body?.cancel().catch(() => {});
       throw new HttpError(status);
     }
-    xml = await res.text();
+    contentType = res.headers.get("content-type");
+    body = await readCapped(res, MAX_FEED_MB * 1024 * 1024);
   } catch (e) {
     // The caller's own cancel passes through as it came.
     if (opts.signal?.aborted) throw e;
@@ -301,7 +365,16 @@ async function search(
     throw new HttpError(status, status > 0 ? `${o.label} returned ${status}` : `${o.label} did not answer`);
   }
 
-  const feed = readFeed(xml, o.id);
+  if (body === null) throw new HttpError(0, `${o.label} answered with more than ${MAX_FEED_MB} MB`);
+  // Not every feed is UTF-8. One that is not says so itself, or its server
+  // does, and its names would read as noise if that went unheard.
+  const xml = decodeText(
+    body,
+    declaredEncoding(body),
+    contentType?.match(/charset\s*=\s*["']?([^"';\s]+)/i)?.[1],
+  );
+
+  const feed = readFeed(xml, o.id, url);
   if (!feed.isFeed) {
     throw new HttpError(0, `${o.label} did not answer with a feed${complaintIn(xml, url)}`);
   }

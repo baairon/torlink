@@ -12,6 +12,14 @@ declare module "webtorrent" {
     type: string;
   }
 
+  // The part of a torrent's peer discovery the engine reaches for on its way
+  // out and at its finish (announceStop and muteRepeatCompleted in
+  // download/engine.ts). Absent until the torrent starts looking for peers.
+  interface Discovery {
+    complete(): void;
+    tracker?: { stop(): void };
+  }
+
   interface Torrent extends EventEmitter {
     infoHash: string;
     magnetURI: string;
@@ -21,6 +29,9 @@ declare module "webtorrent" {
     length: number;
     downloaded: number;
     uploaded: number;
+    // Payload bytes taken from peers since this start.
+    received: number;
+    discovery?: Discovery;
     downloadSpeed: number;
     uploadSpeed: number;
     progress: number;

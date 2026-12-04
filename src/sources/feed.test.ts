@@ -282,6 +282,52 @@ describe("feedSource", () => {
     expect(e.message).toBe("mine did not answer with a feed: No access for key …");
   });
 
+  it("fails on an answer too large to be a page of rows", async () => {
+    mockFetch.mockResolvedValueOnce(answer("x".repeat(8 * 1024 * 1024 + 1)));
+    await expect(mine.search("x")).rejects.toThrow("mine answered with more than 8 MB");
+  });
+
+  it("takes a key carried in the path out of what the document says, too", async () => {
+    const keyed = feedSource({
+      id: "custom:keyed",
+      label: "keyed",
+      url: "https://proxy.example/0123456789abcdef0123/api?q={query}",
+      groups: [],
+    });
+    mockFetch.mockResolvedValueOnce(answer('<error description="Unknown key 0123456789abcdef0123"/>'));
+    const e = (await keyed.search("x").catch((err: unknown) => err)) as HttpError;
+    expect(e.message).toBe("keyed did not answer with a feed: Unknown key …");
+  });
+
+  it("reads a row's .torrent address against the address it asked", async () => {
+    mockFetch.mockResolvedValueOnce(
+      answer(rss('<item><title>Rel</title><enclosure url="/dl/2.torrent" type="application/x-bittorrent" /></item>')),
+    );
+    expect((await mine.search("x"))[0]!.link).toBe("https://proxy.example/dl/2.torrent");
+  });
+
+  it("reads a feed in the encoding it or its server declares, and UTF-8 whatever is declared", async () => {
+    // "Привет" as windows-1251 writes it.
+    const name = Buffer.from([0xcf, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2]);
+    const feed = (prolog: string, title: Buffer): Buffer =>
+      Buffer.concat([
+        Buffer.from(`${prolog}<rss><channel><item><title>`),
+        title,
+        Buffer.from(`</title><link>magnet:?xt=urn:btih:${A}</link></item></channel></rss>`),
+      ]);
+    const said = (body: Buffer, type: string): Response =>
+      new Response(new Uint8Array(body), { headers: { "content-type": type } });
+    const answers = [
+      said(feed('<?xml version="1.0" encoding="windows-1251"?>', name), "application/rss+xml"),
+      said(feed('<?xml version="1.0"?>', name), 'text/xml; charset="windows-1251"'),
+      said(feed('<?xml version="1.0"?>', Buffer.from("Привет")), "text/xml; charset=iso-8859-1"),
+    ];
+    for (const [i, res] of answers.entries()) {
+      mockFetch.mockResolvedValueOnce(res);
+      expect((await mine.search(`q${i}`))[0]!.name).toBe("Привет");
+    }
+  });
+
   it("fails when every row had to be dropped, so it never looks like no matches", async () => {
     mockFetch.mockResolvedValueOnce(answer(rss(pageOnly, pageOnly)));
     await expect(mine.search("x")).rejects.toThrow(
@@ -299,5 +345,34 @@ describe("feedSource", () => {
     ctrl.abort();
     mockFetch.mockRejectedValueOnce(new HttpError(0, "aborted"));
     await expect(mine.search("x", { signal: ctrl.signal })).rejects.toThrow("aborted");
+  });
+});
+
+describe("readFeed on a document that is not well formed", () => {
+  it("reads once through rows and sections that never close, however many", () => {
+    const started = Date.now();
+    expect(readFeed("<rss>" + "<item>".repeat(80_000), "custom:mine")).toMatchObject({ isFeed: true, read: 0 });
+    expect(readFeed("<rss>" + "<item x".repeat(80_000), "custom:mine").read).toBe(0);
+    const open = `<item><title>T</title><link>magnet:?xt=urn:btih:${A}</link>${"<![CDATA[".repeat(40_000)}</item>`;
+    expect(readFeed(rss(open), "custom:mine").results.map((r) => r.infoHash)).toEqual([A]);
+    // Each of these took seconds when every opening was read to the end.
+    expect(Date.now() - started).toBeLessThan(3000);
+  });
+
+  it("still reads the rows that close, beside a kind of row that does not", () => {
+    const whole = `<item><title>One</title><link>magnet:?xt=urn:btih:${A}</link></item>`;
+    const feed = readFeed(rss(whole, "<entry><title>Never closed", whole.replace(A, B)), "custom:mine");
+    expect(feed.results.map((r) => r.infoHash)).toEqual([A, B]);
+  });
+
+  it("takes a relative .torrent address only when it knows the feed's own, and no other scheme", () => {
+    const row = (url: string): string =>
+      rss(`<item><title>Row</title><enclosure url="${url}" type="application/x-bittorrent" /></item>`);
+    const base = "https://index.example/api?q=x&key=s3cret";
+    expect(readFeed(row("/dl/2.torrent?t=1"), "custom:mine", base).results[0]!.link).toBe(
+      "https://index.example/dl/2.torrent?t=1",
+    );
+    expect(readFeed(row("/dl/2.torrent?t=1"), "custom:mine")).toMatchObject({ read: 1, skipped: 1 });
+    expect(readFeed(row("ftp://index.example/2.torrent"), "custom:mine", base)).toMatchObject({ skipped: 1 });
   });
 });

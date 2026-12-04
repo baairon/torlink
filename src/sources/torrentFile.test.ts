@@ -247,3 +247,11 @@ describe("readTorrentLink", () => {
     );
   });
 });
+
+describe("readTorrentLink and a login in the address", () => {
+  it("says so without the address, and asks nothing", async () => {
+    await expect(readTorrentLink("https://user:hunter2@index.example/dl/1.torrent")).rejects.toThrow(
+      /^the torrent link carries a login, which torlink does not send$/,
+    );
+  });
+});

@@ -9,6 +9,7 @@ import { daemonize } from "./daemon/daemonize";
 import { runAttach } from "./daemon/attach";
 import { containUnhandledRejections, logCrash } from "./util/crashlog";
 import { armInterface, exportNetworkEnv } from "./download/network";
+import { stopsInFlight } from "./download/engine";
 import { bindAddress, interfaceNames } from "./util/bind";
 import { VERSION } from "./version";
 import { App } from "./ui/App";
@@ -71,9 +72,17 @@ if (cmd.kind === "attach") {
 // supervisor's stop forever (#207). State is already on disk, and the OS
 // reclaims the sockets, the same bargain engine.destroy() and the TUI's
 // forceExit make.
+//
+// The one thing it does wait for is the stop of a private torrent reaching its
+// tracker, and that wait has its own short limit (stopsInFlight).
 function failHeadless(err: unknown): never {
   console.error(err instanceof Error ? err.message : String(err));
   process.exit(1);
+}
+
+async function leave(): Promise<never> {
+  await stopsInFlight();
+  process.exit(0);
 }
 
 if (cmd.kind === "update") {
@@ -83,14 +92,14 @@ if (cmd.kind === "update") {
   const { dir, downloadDir, seedTimeMs, deleteFiles, playlist } = cmd;
   void import("./daemon/watch")
     .then(({ runWatch }) => runWatch(dir, downloadDir, { seedTimeMs, deleteFiles, playlist }))
-    .then(() => process.exit(0))
+    .then(leave)
     .catch(failHeadless);
 } else if (cmd.kind === "seed") {
   if (cmd.daemon) daemonize("seed");
   const { path: target, seedTimeMs, deleteFiles } = cmd;
   void import("./daemon/seed")
     .then(({ runSeed }) => runSeed(target, { seedTimeMs, deleteFiles }))
-    .then(() => process.exit(0))
+    .then(leave)
     .catch(failHeadless);
 } else if (cmd.kind === "serve") {
   if (cmd.daemon) daemonize("serve");
@@ -105,7 +114,7 @@ if (cmd.kind === "update") {
   };
   void import("./daemon/serve")
     .then(({ runServe }) => runServe(options))
-    .then(() => process.exit(0))
+    .then(leave)
     .catch(failHeadless);
 } else if (cmd.kind === "files") {
   if (cmd.daemon) daemonize("files");
@@ -192,14 +201,22 @@ function forceExit(code = 0): void {
     process.exit(code);
   }
   exiting = true;
-  // Exit synchronously and unconditionally. State is already flushed
-  // (quitAll -> persistSync, and the unmount effect runs suspend()), so we never
-  // wait on webtorrent releasing its sockets; the OS reclaims them. Unmount
-  // first to restore raw mode, then our own terminal sequences, then go.
+  // State is already flushed (quitAll -> persistSync, and the unmount effect
+  // runs suspend()), so we never wait on webtorrent releasing its sockets; the
+  // OS reclaims them. Unmount first to restore raw mode, then our own terminal
+  // sequences, then go.
   try {
     app?.unmount();
   } catch {}
   restoreTerminal();
+  // That unmount took the engine down. If a private torrent was live, its stop
+  // is still on its way to the tracker with what it uploaded, and it gets its
+  // moment (stopsInFlight). A second ctrl-c leaves at once, above.
+  const stops = stopsInFlight();
+  if (stops) {
+    void stops.then(() => process.exit(code));
+    return;
+  }
   process.exit(code);
 }
 

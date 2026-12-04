@@ -196,3 +196,42 @@ describe("sourceStyle", () => {
     expect(sourceStyle(undefined).tag).toBe("•");
   });
 });
+
+describe("parseIndexers and a login in the url", () => {
+  it("skips the indexer and says why, instead of an indexer that never answers", () => {
+    const { sources, problems } = parseIndexers([
+      { name: "auth", url: "https://user:hunter2@host.example/api?q={query}" },
+    ]);
+    expect(sources).toEqual([]);
+    expect(problems).toEqual([
+      'indexer "auth" skipped: its url carries a login (user:pass@), which torlink does not send',
+    ]);
+  });
+});
+
+describe("a config file saved with a byte order mark", () => {
+  // What an editor or a Windows shell puts in front of the file: nothing an
+  // editor shows, and JSON.parse refuses it.
+  const written = { downloadDir: "/mine", corners: "square", indexers: [{ name: "mine", url: URL_OK }] };
+  const saves: [string, Buffer][] = [
+    ["UTF-8", Buffer.from(`\uFEFF${JSON.stringify(written)}`, "utf8")],
+    ["UTF-16", Buffer.from(`\uFEFF${JSON.stringify(written)}`, "utf16le")],
+  ];
+
+  it.each(saves)("is read as the %s it is, and kept when settings are saved", async (_name, bytes) => {
+    await fs.mkdir(path.dirname(configFile), { recursive: true });
+    await fs.writeFile(configFile, bytes);
+
+    expect(await applyIndexers()).toEqual([]);
+    expect(getSource("custom:mine").label).toBe("mine");
+    const config = await loadConfig();
+    expect(config).toMatchObject({ downloadDir: "/mine", corners: "square" });
+
+    await saveConfig({ ...config, downloadDir: "/new" });
+    expect(JSON.parse(await fs.readFile(configFile, "utf8"))).toMatchObject({
+      downloadDir: "/new",
+      indexers: written.indexers,
+    });
+    await expect(fs.stat(`${configFile}.invalid`)).rejects.toThrow();
+  });
+});

@@ -353,6 +353,94 @@ describe("Results with an indexer the user added", () => {
     await vi.waitFor(() => expect(anime.frame()).toContain("No anime results yet"));
     expect(anime.frame()).not.toContain("row from my own indexer");
   });
+
+  // The indexer's own failed search, as the search hook reports it.
+  const show = (results: TorrentResult[], error: string, section?: Store["section"]): RenderedUI => {
+    const state = settled(results);
+    state.perSource["custom:mine"] = { loading: false, error, code: "HTTP 403", count: 0 };
+    searchState.current = state;
+    ui?.unmount();
+    ui = renderUI(
+      <StoreContext.Provider
+        value={makeTestStore({ query: "linux iso", ...(section ? { section } : {}) })}
+      >
+        <Results />
+      </StoreContext.Provider>,
+    );
+    return ui;
+  };
+  const mine = (): void =>
+    setCustomSources(
+      parseIndexers([
+        { name: "Mine", url: "https://feeds.example/?q={query}&key=s3cret", categories: ["movies"] },
+      ]).sources,
+    );
+
+  it("says what the indexer answered when its search failed, beside the rows it has", async () => {
+    mine();
+    const u = show(rows.slice(0, 1), "Mine returned 403");
+    await vi.waitFor(() => expect(u.frame()).toContain("1 result  (Mine returned 403)"));
+    expect(u.frame()).not.toContain("s3cret");
+
+    // Beside a built-in source that is down, which is only counted.
+    const state = settled(rows.slice(0, 1));
+    state.perSource.nyaa = { loading: false, error: "Request failed", code: "HTTP 503", count: 0 };
+    state.perSource["custom:mine"] = { loading: false, error: "Mine returned 403", code: "HTTP 403", count: 0 };
+    searchState.current = state;
+    u.unmount();
+    ui = renderUI(
+      <StoreContext.Provider value={makeTestStore({ query: "linux iso" })}>
+        <Results />
+      </StoreContext.Provider>,
+    );
+    const both = ui;
+    await vi.waitFor(() => expect(both.frame()).toContain("(2 sources down: Mine returned 403)"));
+  });
+
+  it("only counts a built-in source that is down, as before", async () => {
+    mine();
+    const state = settled(rows.slice(0, 1));
+    state.perSource.nyaa = { loading: false, error: "Request failed", code: "HTTP 503", count: 0 };
+    searchState.current = state;
+    ui = renderUI(
+      <StoreContext.Provider value={makeTestStore({ query: "linux iso" })}>
+        <Results />
+      </StoreContext.Provider>,
+    );
+    const u = ui;
+    await vi.waitFor(() => expect(u.frame()).toContain("1 result  (1 source down)"));
+  });
+
+  it("says it on an empty list too, where it would pass for no matches", async () => {
+    mine();
+    const all = show([], "Mine returned 403");
+    await vi.waitFor(() => expect(all.frame()).toContain('No results for "linux iso".  Mine returned 403'));
+
+    const movies = show(rows.slice(0, 1).map((r) => ({ ...r, source: "nyaa" })), "Mine returned 403", "movies");
+    await vi.waitFor(() => expect(movies.frame()).toContain("No movies results yet.  Mine returned 403"));
+
+    // A tab the indexer does not feed has nothing of its own to explain.
+    const anime = show([t("a1", "a film")], "Mine returned 403", "anime");
+    await vi.waitFor(() =>
+      expect(anime.frame()).toContain("No anime results yet. Try another tab or a search."),
+    );
+    expect(anime.frame()).not.toContain("Mine returned");
+  });
+
+  it("cuts a long answer to the one row the status has", async () => {
+    mine();
+    const long = `Mine did not answer with a feed: ${"credentials ".repeat(12)}`.trim();
+    const u = show(rows.slice(0, 1), long);
+    await vi.waitFor(() => expect(u.frame()).toContain("1 result  (Mine did not answer"));
+    const status = lines(u).filter((l) => l.includes("Mine did not"));
+    expect(status).toHaveLength(1);
+    expect(status[0]).toContain("…)");
+    expect(u.frame()).not.toContain("credentials credentials credentials");
+
+    const empty = show([], long);
+    await vi.waitFor(() => expect(empty.frame()).toContain("Mine did not answer"));
+    expect(lines(empty).filter((l) => l.includes("Mine did not"))).toHaveLength(1);
+  });
 });
 
 describe("Results with a row added through its .torrent file", () => {

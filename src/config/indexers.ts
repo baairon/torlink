@@ -4,6 +4,7 @@ import { feedSource, QUERY_SLOT } from "../sources/feed";
 import { setCustomSources } from "../sources/registry";
 import { CUSTOM_SOURCE_PREFIX, type Source, type SourceGroup } from "../sources/types";
 import { allowLocal } from "../util/bind";
+import { decodeText } from "../util/decode";
 import { cleanText, truncate } from "../util/format";
 
 // The user's own indexers, written by hand under "indexers" in config.json.
@@ -69,6 +70,12 @@ export function parseIndexers(raw: unknown): ParsedIndexers {
       return skip(`it needs a "url" starting with http:// or https://`);
     }
     if (!e.url.includes(QUERY_SLOT)) return skip(`its url has no ${QUERY_SLOT}`);
+    // fetch refuses such an address outright, and the indexer would read as
+    // one that never answers.
+    const at = new URL(e.url);
+    if (at.username || at.password) {
+      return skip("its url carries a login (user:pass@), which torlink does not send");
+    }
     const groups = categoriesOf(e.categories);
     if (typeof groups === "string") return skip(groups);
 
@@ -88,7 +95,7 @@ export function parseIndexers(raw: unknown): ParsedIndexers {
 export async function applyIndexers(): Promise<string[]> {
   let text: string;
   try {
-    text = await fs.readFile(configFile, "utf8");
+    text = decodeText(await fs.readFile(configFile));
   } catch {
     return [];
   }

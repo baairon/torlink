@@ -428,7 +428,9 @@ describe("TorrentEngine.reconfigure (#164)", () => {
     expect(engine.reconfigure({ interface: null }).ok).toBe(true);
     await flush();
     expect(bindAddress()).toBeUndefined();
-    expect(constructorCalls[2]).not.toHaveProperty("lsd");
+    // Local discovery is off bound or not; what only a bound client drops is back.
+    expect(constructorCalls[2]).toMatchObject({ lsd: false });
+    expect(constructorCalls[2]).not.toHaveProperty("tracker");
     expect(engine.networkStatus()).toMatchObject({ interface: null, online: true });
     engine.destroy();
   });
@@ -506,5 +508,101 @@ describe("TorrentEngine client construction failures (#164)", () => {
     await vi.advanceTimersByTimeAsync(100 + RESUME_SETTLE_MS);
     expect(onError).toHaveBeenCalledWith("no native module");
     engine.destroy();
+  });
+});
+
+describe("TorrentEngine and a torrent's tracker", () => {
+  // A torrent as far as these tests need one: its tracker, and a destroy that
+  // sends the library's own stop the way webtorrent does.
+  const live = (torrent: EventEmitter, said: string[], over: Record<string, unknown> = {}): void => {
+    const tracker = { stop: () => void said.push("stopped") };
+    Object.assign(torrent, {
+      received: 0,
+      discovery: { tracker, complete: () => void said.push("completed") },
+      destroy: (cb?: () => void) => {
+        said.push("destroyed");
+        tracker.stop();
+        cb?.();
+      },
+      ...over,
+    });
+  };
+
+  it("sends the stop itself, before the torrent is destroyed, and keeps the library's from following", async () => {
+    const { TorrentEngine } = await import("./engine");
+    const engine = new TorrentEngine();
+    engine.add("a", MAGNET, "/downloads", {});
+    const said: string[] = [];
+    live(clients[0]!.torrents[0]!, said);
+    engine.remove("a");
+    expect(said).toEqual(["stopped", "destroyed"]);
+    engine.destroy();
+  });
+
+  it("reports a finish only for a torrent that took something from peers this start", async () => {
+    const { TorrentEngine } = await import("./engine");
+    const engine = new TorrentEngine();
+    engine.add("whole", MAGNET, "/downloads", {});
+    engine.add("fetched", MAGNET, "/downloads", {});
+    const said: string[] = [];
+    const [whole, fetched] = clients[0]!.torrents as (EventEmitter & { discovery: { complete(): void } })[];
+    live(whole!, said);
+    live(fetched!, said, { received: 4096 });
+    // webtorrent emits done, then announces the finish.
+    whole!.emit("done");
+    whole!.discovery.complete();
+    expect(said).toEqual([]);
+    fetched!.emit("done");
+    fetched!.discovery.complete();
+    expect(said).toEqual(["completed"]);
+    engine.destroy();
+  });
+
+  it("passes on what a tracker told a private torrent, never the address it was told at", async () => {
+    const { TorrentEngine, trackerReason } = await import("./engine");
+    const engine = new TorrentEngine();
+    const open = vi.fn();
+    const closed = vi.fn();
+    engine.add("open", MAGNET, "/downloads", { onTracker: open });
+    engine.add("closed", MAGNET, "/downloads", { onTracker: closed }, [], true);
+    const [first, second] = clients[0]!.torrents;
+    const warnings = [
+      "Non-200 response code 403 from http://t.example/s3cretpasskey/announce",
+      "invalid action in HTTP request: /s3cretpasskey/announce?numwant=50&uploaded=0",
+      "Your client is not on the whitelist",
+      "Piece 3 failed verification",
+    ];
+    for (const text of warnings) {
+      first!.emit("warning", new Error(text));
+      second!.emit("warning", new Error(text));
+    }
+    second!.emit("trackerAnnounce");
+    expect(open).not.toHaveBeenCalled();
+    expect(closed.mock.calls.map((c) => c[0])).toEqual([
+      "tracker returned 403",
+      "invalid action in HTTP request",
+      "Your client is not on the whitelist",
+      null,
+    ]);
+    expect(trackerReason("http://t.example/s3cretpasskey/announce")).toBe("tracker refused");
+    engine.destroy();
+  });
+
+  it("has quitting wait for the stop of a private torrent, and for nothing else", async () => {
+    const { TorrentEngine, stopsInFlight } = await import("./engine");
+    const open = new TorrentEngine();
+    open.add("a", MAGNET, "/downloads", {});
+    open.destroy();
+    expect(stopsInFlight()).toBeNull();
+
+    const closed = new TorrentEngine();
+    closed.add("b", MAGNET, "/downloads", {}, [], true);
+    const said: string[] = [];
+    live(clients.at(-1)!.torrents[0]!, said);
+    closed.destroy();
+    expect(said).toEqual(["stopped"]);
+    const wait = stopsInFlight();
+    expect(wait).not.toBeNull();
+    await wait;
   });
 });

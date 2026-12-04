@@ -10,13 +10,17 @@ import type { QueueItem } from "./types";
 // Every engine.add, as the queue made it: (id, source, dir, handlers, announce,
 // isPrivate).
 const engineAdds = vi.hoisted(() => [] as unknown[][]);
+// Every id the queue had the engine drop.
+const engineRemoves = vi.hoisted(() => [] as string[]);
 
 vi.mock("./engine", () => ({
   TorrentEngine: class {
     add(...args: unknown[]): void {
       engineAdds.push(args);
     }
-    remove(): void {}
+    remove(id: string): void {
+      engineRemoves.push(id);
+    }
     stats(): undefined {
       return undefined;
     }
@@ -101,7 +105,13 @@ describe("DownloadQueue private torrents", () => {
 
   beforeEach(() => {
     engineAdds.length = 0;
+    engineRemoves.length = 0;
   });
+  // Lets the restart that waits on the kept .torrent run.
+  const settle = async (): Promise<void> => {
+    await Promise.resolve();
+    await Promise.resolve();
+  };
 
   it("announces a private torrent to its own trackers only, and a public one as before", () => {
     const q = queue();
@@ -124,17 +134,63 @@ describe("DownloadQueue private torrents", () => {
     q.suspend();
   });
 
-  it("learns a magnet's torrent is private from its metadata, and holds to it from the next start", () => {
+  it("takes a magnet's torrent off the open network the moment its metadata says private", async () => {
     const q = queue();
     q.add({ id: "m", name: "Magnet", magnet: magnet("c") }, "/downloads/a");
-    expect(told("m").private).toBeUndefined();
+    expect(told("m")).toEqual({ announce: [OWN, MINE], private: undefined });
     handlers("m").onMetadata?.({ name: "Magnet", total: 10, files: 1, private: true });
     expect(q.getItems()[0]!.private).toBe(true);
-
-    q.pause("m");
-    q.resume("m");
+    expect(engineRemoves).toEqual(["m"]);
+    await settle();
     expect(engineAdds).toHaveLength(2);
     expect(told("m")).toEqual({ announce: [], private: true });
+
+    // The start that followed says private too, and that is no longer news.
+    handlers("m").onMetadata?.({ name: "Magnet", total: 10, files: 1, private: true });
+    await settle();
+    expect(engineRemoves).toEqual(["m"]);
+    expect(engineAdds).toHaveLength(2);
+    q.suspend();
+  });
+
+  it("leaves it stopped when it was paused before the restart could run", async () => {
+    const q = queue();
+    q.add({ id: "m", name: "Magnet", magnet: magnet("c") }, "/downloads/a");
+    handlers("m").onMetadata?.({ name: "Magnet", total: 10, files: 1, private: true });
+    q.pause("m");
+    await settle();
+    expect(engineAdds).toHaveLength(1);
+    q.resume("m");
+    expect(told("m")).toEqual({ announce: [], private: true });
+    q.suspend();
+  });
+
+  it("does the same for a seed whose history entry is older than the flag", async () => {
+    const q = queue();
+    q.restoreHistory([
+      { id: "s", name: "Old", sizeBytes: 10, magnet: magnet("e"), dir: "/downloads/a", completedAt: 1 },
+    ]);
+    q.startSeeding(q.getHistory()[0]!);
+    expect(told("s")).toEqual({ announce: [MINE], private: undefined });
+    handlers("s").onMetadata?.({ name: "Old", total: 10, files: 1, private: true });
+    expect(q.getHistory()[0]!.private).toBe(true);
+    expect(engineRemoves).toEqual(["s"]);
+    await settle();
+    expect(told("s")).toEqual({ announce: [], private: true });
+    q.suspend();
+  });
+
+  it("carries what a tracker said on the row until an announce is accepted", () => {
+    const q = queue();
+    q.add({ id: "t", name: "Closed", magnet: magnet("f"), private: true }, "/downloads/a");
+    handlers("t").onTracker?.("tracker returned 403");
+    expect(q.getItems()[0]!.trackerError).toBe("tracker returned 403");
+    handlers("t").onTracker?.(null);
+    expect(q.getItems()[0]!.trackerError).toBeUndefined();
+
+    handlers("t").onTracker?.("tracker refused");
+    q.pause("t");
+    expect(q.getItems()[0]!.trackerError).toBeUndefined();
     q.suspend();
   });
 

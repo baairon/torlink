@@ -18,6 +18,8 @@ export interface SeedItem {
   uploadSpeed: number;
   uploaded: number;
   peers: number;
+  // See QueueItem.trackerError.
+  trackerError?: string;
 }
 
 export interface QueueItem {
@@ -43,4 +45,7 @@ export interface QueueItem {
   // from one, else from its metadata once that arrives. Carried into history,
   // so it holds while seeding too.
   private?: boolean;
+  // What its tracker said when it last turned an announce down, gone once one
+  // is accepted. Private torrents only, and never carried across a start.
+  trackerError?: string;
 }

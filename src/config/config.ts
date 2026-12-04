@@ -1,6 +1,7 @@
 import { promises as fs } from "node:fs";
 import { configFile, defaultDownloadDir } from "./paths";
-import { serializeWrites, writeJsonAtomic } from "../util/atomic";
+import { OWNER_ONLY, serializeWrites, writeJsonAtomic } from "../util/atomic";
+import { decodeText } from "../util/decode";
 
 export interface Config {
   downloadDir: string;
@@ -18,7 +19,8 @@ export const defaultConfig: Config = {
 export async function loadConfig(): Promise<Config> {
   let raw: string;
   try {
-    raw = await fs.readFile(configFile, "utf8");
+    // Written by hand, so in whatever its editor saved it as (decodeText).
+    raw = decodeText(await fs.readFile(configFile));
   } catch {
     return { ...defaultConfig, trackers: [] };
   }
@@ -52,13 +54,16 @@ const write = serializeWrites();
 // beside it first.
 export function saveConfig(config: Config): Promise<void> {
   return write(async () => {
-    const text = await fs.readFile(configFile, "utf8").catch(() => null);
+    const text = await fs.readFile(configFile).then(
+      (bytes) => decodeText(bytes),
+      () => null,
+    );
     let existing: unknown;
     if (text !== null) {
       try {
         existing = JSON.parse(text);
       } catch {
-        await fs.writeFile(`${configFile}.invalid`, text).catch(() => {});
+        await fs.writeFile(`${configFile}.invalid`, text, { mode: OWNER_ONLY }).catch(() => {});
       }
     }
     const kept = existing && typeof existing === "object" && !Array.isArray(existing) ? existing : {};

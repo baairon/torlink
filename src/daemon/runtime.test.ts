@@ -124,6 +124,13 @@ describe("addInput", () => {
       expect(await addInput(missing.runtime, `${base}/dl/3`)).toBe("invalid");
       expect(missing.add).not.toHaveBeenCalled();
 
+      // Held to the info hash the caller named beside the link.
+      const other = fakeRuntime(dir);
+      expect(await addInput(other.runtime, `${base}/dl/2`, { expect: "f".repeat(40) })).toBe("invalid");
+      expect(other.add).not.toHaveBeenCalled();
+      const same = fakeRuntime(dir);
+      expect(await addInput(same.runtime, `${base}/dl/2`, { expect: HASH })).toBe("added");
+
       const known = fakeRuntime(dir, true);
       expect(await addInput(known.runtime, `${base}/dl/2`)).toBe("duplicate");
     } finally {

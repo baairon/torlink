@@ -135,12 +135,14 @@ export class DownloadQueue extends EventEmitter {
         it.peers = 0;
         it.eta = undefined;
       }
+      it.trackerError = undefined;
     }
     for (const sd of this.seeds.values()) {
       if (sd.status === "seeding") {
         sd.uploadSpeed = 0;
         sd.peers = 0;
       }
+      sd.trackerError = undefined;
     }
   }
 
@@ -225,6 +227,7 @@ export class DownloadQueue extends EventEmitter {
   }
 
   private startEngine(item: QueueItem): void {
+    item.trackerError = undefined;
     try {
       // Prefer the stored .torrent over the magnet, exactly as startSeeding
       // does. A magnet carries no piece hashes, so the client cannot verify a
@@ -297,14 +300,10 @@ export class DownloadQueue extends EventEmitter {
         // Capture the .torrent metadata as soon as it arrives so a later re-seed
         // can verify the on-disk file locally (a bare magnet would have to
         // re-fetch this from the swarm, which fails for rare/dead torrents).
-        if (meta.torrentFile) void saveTorrentMeta(id, meta.torrentFile);
+        const kept = meta.torrentFile ? saveTorrentMeta(id, meta.torrentFile) : Promise.resolve();
+        if (meta.private) this.learnedPrivate(id, kept);
         const it = this.items.get(id);
         if (!it) return; // the rest only matters while still downloading
-        // A magnet says nothing about being private; its metadata does. This
-        // start is already on the DHT and stays there. From the next one on it
-        // is off the DHT and peer exchange and gets none of the user's
-        // trackers; the ones it was first announced to are in its file.
-        if (meta.private) it.private = true;
         if (meta.name) it.name = meta.name;
         if (meta.total) it.totalBytes = meta.total;
         it.files = meta.files;
@@ -329,6 +328,13 @@ export class DownloadQueue extends EventEmitter {
           this.strayHits.set(id, 0);
           this.seedStartedAt.delete(id);
         }
+      },
+      onTracker: (refusal) => {
+        const row = this.items.get(id) ?? this.seeds.get(id);
+        const said = refusal ?? undefined;
+        if (!row || row.trackerError === said) return;
+        row.trackerError = said;
+        this.changed();
       },
       onError: (msg) => {
         const it = this.items.get(id);
@@ -475,6 +481,7 @@ export class DownloadQueue extends EventEmitter {
     it.speed = 0;
     it.peers = 0;
     it.eta = undefined;
+    it.trackerError = undefined;
     if (wasDownloading) this.engine.remove(id);
     this.changed();
     void this.persist();
@@ -676,13 +683,8 @@ export class DownloadQueue extends EventEmitter {
     // No clock yet: the grace starts at onReady, after webtorrent has checked the
     // files on disk, however long a large torrent takes to get through that.
     this.seedStartedAt.set(h.id, null);
-    // Seed from the stored .torrent metadata when we have it (verifies the local
-    // file immediately, no swarm needed); fall back to the magnet otherwise.
-    const source = (): string => (torrentMetaExists(h.id) ? torrentMetaPath(h.id) : h.magnet);
     try {
-      // The user's trackers stay off a private torrent, as in startEngine.
-      const announce = h.private ? [] : this.trackers;
-      this.engine.add(h.id, source, h.dir, this.engineHandlers(h.id), announce, h.private);
+      this.attachSeed(h);
     } catch {
       // Same narrow case as startEngine: only a client that won't construct
       // lands here. Leave the seed paused so it stays visible and resumable.
@@ -694,6 +696,52 @@ export class DownloadQueue extends EventEmitter {
     this.ensurePoll();
     this.changed();
     void this.persistSeeds();
+  }
+
+  private attachSeed(h: HistoryItem): void {
+    // Seed from the stored .torrent metadata when we have it (verifies the local
+    // file immediately, no swarm needed); fall back to the magnet otherwise.
+    const source = (): string => (torrentMetaExists(h.id) ? torrentMetaPath(h.id) : h.magnet);
+    // The user's trackers stay off a private torrent, as in startEngine.
+    const announce = h.private ? [] : this.trackers;
+    this.engine.add(h.id, source, h.dir, this.engineHandlers(h.id), announce, h.private);
+  }
+
+  // A magnet says nothing about being private; its metadata does, and by then
+  // the torrent is on the DHT, trading peer lists, and announced to the user's
+  // trackers. So it is taken down the moment the flag is read and brought back
+  // from its file, kept a moment ago: on its own trackers and nowhere else.
+  // What already went out cannot be recalled, but it ends here instead of
+  // lasting until the next launch. The same goes for a seed whose history
+  // entry is older than the flag.
+  private learnedPrivate(id: string, kept: Promise<void>): void {
+    const it = this.items.get(id);
+    if (it) {
+      if (it.private) return;
+      it.private = true;
+      if (it.status !== "downloading") return;
+      this.engine.remove(id);
+      void kept.then(() => {
+        if (this.items.get(id) === it && it.status === "downloading") this.startEngine(it);
+      });
+      return;
+    }
+    const h = this.history.find((entry) => entry.id === id);
+    if (!h || h.private) return;
+    h.private = true;
+    void saveHistory(this.history).catch(() => {});
+    const sd = this.seeds.get(id);
+    if (sd?.status !== "seeding") return;
+    this.engine.remove(id);
+    // It is checked against the disk again, like any seed that starts.
+    this.strayHits.set(id, 0);
+    this.seedStartedAt.set(id, null);
+    void kept.then(() => {
+      if (this.seeds.get(id) !== sd || sd.status !== "seeding") return;
+      try {
+        this.attachSeed(h);
+      } catch {}
+    });
   }
 
   stopSeeding(id: string): void {

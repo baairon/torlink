@@ -174,8 +174,8 @@ bound to an interface
   it drops                 downloads and seeds pause instead of taking another
                            route, and resume on their own when it is back, on
                            its new address if that changed
-  stays off                LSD, UPnP, NAT-PMP and WebRTC peers: whoever owns
-                           the interface's gateway owns the port map
+  stays off                UPnP, NAT-PMP and WebRTC peers: whoever owns the
+                           interface's gateway owns the port map
   not bound                DNS lookups (the OS resolver) and the git/npm
                            processes torlnk update spawns
   IPv6                     no, IPv4 only
@@ -213,8 +213,14 @@ indexers
   also read                seeders, leechers and size, when the feed carries
                            them
   .torrent files           fetched only when you add the row
-  private torrents         keep to their own trackers, with no DHT or peer
-                           exchange
+  private torrents         keep to their own trackers, with no DHT, peer
+                           exchange or local discovery; a tracker's refusal
+                           shows on the row
+  client lists             torlink announces as WebTorrent, and a tracker that
+                           only lets listed clients in will refuse it
+  keys                     an indexer's url, a row's "link" and a private
+                           magnet can hold yours; torlnk search prints them,
+                           so keep its output to yourself
   logins                   torlink never signs in: a site that needs one goes
                            behind something of yours that holds it and answers
                            at a URL, on this machine or another

@@ -79,6 +79,9 @@ export interface AddInputOptions {
   // Per-torrent seed limit (ms after completion; 0 = never stop). Unset
   // inherits the daemon-wide --seed-time.
   seedTimeMs?: number;
+  // The info hash the caller says a link leads to. A link that answers with
+  // some other torrent is refused, as in the TUI (ui/links.ts).
+  expect?: string;
 }
 
 export async function addInput(
@@ -94,6 +97,7 @@ export async function addInput(
     // Tested before the path below: a link can end in .torrent too.
     if (/^https?:\/\//i.test(trimmed)) {
       parsed = await readTorrentLink(trimmed).catch(() => null);
+      if (parsed && options.expect !== undefined && parsed.infoHash !== options.expect) parsed = null;
     } else if (/\.torrent$/i.test(trimmed)) {
       if (!options.allowTorrentPath) return "invalid";
       parsed = await magnetFromTorrentFile(trimmed);

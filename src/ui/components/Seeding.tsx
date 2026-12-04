@@ -23,6 +23,11 @@ function glyph(seed: SeedItem | undefined): { icon: string; color: string } {
 function statusCell(seed: SeedItem | undefined): { text: string; color?: string; dim: boolean } {
   if (!seed) return { text: "ready", dim: true };
   if (seed.status === "seeding") {
+    // See rightStats in Downloads.tsx. This cell is narrow, so the reason goes
+    // in without its leading "tracker".
+    if (seed.trackerError && seed.peers === 0) {
+      return { text: seed.trackerError.replace(/^tracker /, ""), color: COLOR.warn, dim: false };
+    }
     return { text: `${ICON.up}${formatBytesPerSec(seed.uploadSpeed) || "0 B/s"} ${ICON.peer}${seed.peers}`, color: COLOR.good, dim: false };
   }
   if (seed.status === "paused") return { text: "paused", dim: true };

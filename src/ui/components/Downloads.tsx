@@ -36,6 +36,9 @@ function statusIcon(status: QueueItem["status"]): string {
 
 function rightStats(it: QueueItem): string {
   if (it.status === "downloading") {
+    // A private torrent its tracker turned down has nobody else to ask for
+    // peers, so the reason takes the place of numbers that will not come.
+    if (it.trackerError && it.peers === 0) return `${it.progress}%  ${it.trackerError}`;
     const speed = formatBytesPerSec(it.speed) || "…";
     const eta = it.eta ? `  ${formatEtaShort(it.eta)}` : "";
     return `${it.progress}%  ${speed}  ${ICON.peer}${it.peers}${eta}`;

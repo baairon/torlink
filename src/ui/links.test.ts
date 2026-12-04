@@ -120,3 +120,22 @@ describe("linkReader", () => {
     expect(read).toHaveBeenCalledTimes(3);
   });
 });
+
+describe("linkReader and a row that names its torrent", () => {
+  it("refuses a file that is some other torrent, before it is kept", async () => {
+    const read = vi.fn(async () => parsed);
+    const keep = vi.fn(async () => ({ id: HASH, name: parsed.name, magnet: parsed.magnet }));
+    const links = linkReader(read, keep, () => true);
+    // A row merged with another source's shows that source's name and hash.
+    const borrowed = row({ id: "b".repeat(40), name: "Trusted Release", source: "fitgirl" });
+    expect(await links.resolve(borrowed)).toBeNull();
+    expect(keep).not.toHaveBeenCalled();
+    expect(links.failures()).toBe("Couldn't add Trusted Release: its torrent file is a different torrent");
+
+    expect((await links.resolve(row({ id: HASH.toUpperCase() })))!.id).toBe(HASH);
+    expect(keep).toHaveBeenCalledOnce();
+    // Known by now, and still held to what the next row says it is.
+    expect(await links.resolve(borrowed)).toBeNull();
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+});
