@@ -38,6 +38,23 @@ export async function loadConfig(): Promise<Config> {
 
 const write = serializeWrites();
 
+// config.json also holds what the user wrote by hand (their own indexers, see
+// indexers.ts), under keys nothing here knows. The known fields are laid over
+// whatever the file already has instead of replacing it. A file that does not
+// parse is about to be replaced whole, so what was typed into it is set aside
+// beside it first.
 export function saveConfig(config: Config): Promise<void> {
-  return write(() => writeJsonAtomic(configFile, config));
+  return write(async () => {
+    const text = await fs.readFile(configFile, "utf8").catch(() => null);
+    let existing: unknown;
+    if (text !== null) {
+      try {
+        existing = JSON.parse(text);
+      } catch {
+        await fs.writeFile(`${configFile}.invalid`, text).catch(() => {});
+      }
+    }
+    const kept = existing && typeof existing === "object" && !Array.isArray(existing) ? existing : {};
+    await writeJsonAtomic(configFile, { ...kept, ...config });
+  });
 }

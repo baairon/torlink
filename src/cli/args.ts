@@ -1,4 +1,5 @@
 import { isIPv6 } from "node:net";
+import { configFile } from "../config/paths";
 import { isInfoHash } from "../sources/magnet";
 import { parseDuration } from "../util/duration";
 import { validPort, type NetworkOptions } from "../download/network";
@@ -310,9 +311,30 @@ search (no TUI): one JSON document on stdout, with a per-source report under
 A source that has not answered by then is reported with code "timeout" and
 the results from the others still print. Exit 1 only when no source answered.
 
-watch mode (no TUI): drop a .torrent, or a .magnet/.txt holding a magnet or
-info hash, into <dir> and it downloads then seeds. Add --to <dir> to choose
-where files land. Handled files move to <dir>/.processed (or /.failed).
+your own indexers (TUI/search): an indexer is a site or service you can search
+for torrents. Besides its built-in sources, torlink searches any you list
+under "indexers" in its config file,
+  ${configFile}
+  {"indexers": [{"name": "mine", "url": "https://host/search?q={query}",
+                 "categories": ["movies", "tv"]}]}
+url is any address that answers a search with an RSS or Atom feed. {query}
+becomes what you searched for; the rest of it (a key, a category filter) is
+sent as written. A row needs a magnet link, its .torrent file (an enclosure,
+or a link ending in .torrent) or an info hash; seeders, leechers and size are
+read when the feed carries them. A .torrent file is fetched only when you add
+its row, and a torrent it marks private keeps to its own trackers, with no DHT
+or peer exchange. categories are the tabs the indexer feeds (games, movies, tv,
+anime); with none it shows under All only.
+torlink never signs in anywhere: a site that needs a login goes behind
+something of yours that holds it and answers at a URL, on this machine or
+another. torlnk search reports each indexer's rows as "read" and "skipped",
+prints why an entry was left out, and gives a row added through its .torrent
+file a "link" where the magnet would be. Edits apply on the next start.
+
+watch mode (no TUI): drop a .torrent, or a .magnet/.txt holding a magnet, an
+info hash or a link to a .torrent, into <dir> and it downloads then seeds. Add
+--to <dir> to choose where files land. Handled files move to <dir>/.processed
+(or /.failed).
 
 seed a path (no TUI): torlnk seed ./album turns the folder into a torrent,
 saves album.torrent next to it, prints the magnet, and starts sharing. Send
@@ -345,7 +367,9 @@ daemon restarted by torlnk update keeps its flags, not its environment).
 IPv4 only; DNS lookups use the OS resolver, and the git/npm processes that
 torlnk update spawns are not bound. On Linux and macOS this sets the source
 address, so use a VPN that routes all traffic (a full tunnel, the usual
-default); Windows also pins the exit interface.
+default); Windows also pins the exit interface. An indexer of yours at a
+loopback address (127.0.0.1, localhost) is reached directly while the
+interface is up: nothing sent there leaves this machine.
 serve adds GET /network (address, online, listen port, incoming peers) and
 POST /network {"interface":..,"peerPort":..,"dhtPort":..} to change them in
 place, no restart; null clears a field.
@@ -359,6 +383,7 @@ serve mode (no TUI): a small HTTP API for handing torlink a magnet.
        ... "seedTime":"30d"      optional: this torrent's own seed limit
                                 (0 = never stop); overrides --seed-time
   POST /add {"torrent":"<b64>"} queue an uploaded .torrent (base64 or data: URI)
+  POST /add {"link":"..."}     queue a search row by the "link" it printed
   POST /control {"id":"...","action":"seed-time","seedTime":"30d"}
                                change a torrent's seed limit ("" = inherit);
                                other actions: pause, resume, start-seed,

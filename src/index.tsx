@@ -3,6 +3,7 @@ import { render } from "ink";
 import { parseCliArgs, HELP_TEXT } from "./cli/args";
 import { claim, type Handoff } from "./cli/handoff";
 import { resolveTorrentPath } from "./sources/torrentPath";
+import { applyIndexers } from "./config/indexers";
 import { daemonize } from "./daemon/daemonize";
 import { runAttach } from "./daemon/attach";
 import { containUnhandledRejections, logCrash } from "./util/crashlog";
@@ -127,7 +128,12 @@ if (cmd.kind === "update") {
   // One JSON document on stdout, then exit: the shape a script can pipe into
   // jq. Exit 1 only when every source failed, so an empty-but-healthy search
   // is still a success.
-  void import("./cli/search")
+  void applyIndexers()
+    .then((problems) => {
+      // On stderr, so stdout stays the one JSON document.
+      for (const problem of problems) console.error(`torlnk: config.json: ${problem}`);
+      return import("./cli/search");
+    })
     .then(({ runSearch }) =>
       runSearch({ query: cmd.query, category: cmd.category, timeoutMs: cmd.timeoutMs }),
     )
@@ -154,6 +160,15 @@ if (inbox === "sent") {
   console.log("Sent to the running torlink.");
   process.exit(0);
 }
+
+// The user's own indexers join the built-in sources before the first search.
+// What could not be used gets one line on screen; torlnk search prints each
+// reason.
+const indexerProblems = await applyIndexers();
+const startupNotice =
+  indexerProblems.length > 1
+    ? `config.json: ${indexerProblems.length} indexers skipped (torlnk search says why)`
+    : indexerProblems[0] && `config.json: ${indexerProblems[0]}`;
 
 // Enter the alt-screen and hide the hardware cursor: the TUI draws its own
 // cursor (the search field block, list pointers), so the terminal's should
@@ -193,6 +208,7 @@ const app = render(
     initialTorrent={cmd.initialTorrent}
     inbox={inbox}
     playlist={cmd.playlist}
+    startupNotice={startupNotice}
     onQuit={() => forceExit(0)}
   />,
   { exitOnCtrlC: false },

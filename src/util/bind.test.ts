@@ -4,9 +4,11 @@ import net from "node:net";
 import os from "node:os";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  allowLocal,
   bindAddress,
   clearBindAddress,
   interfaceNames,
+  localhostAsAddress,
   resolveInterface,
   setBindAddress,
   uninstallBindShim,
@@ -160,6 +162,64 @@ describe("bind shim", () => {
     socket.close();
   });
 
+  // Bound to an address this host does not have, so a connection the shim
+  // binds fails and one it leaves alone goes through: the two are told apart
+  // without needing a second local address.
+  it("leaves a listed local destination unbound while up, and nothing else", async () => {
+    // A new connection each time: fetch would reuse one it already has open.
+    const dial = (port: number): Promise<string | undefined> =>
+      new Promise((resolve) => {
+        const socket = net.connect(port, "127.0.0.1");
+        socket.once("connect", () => resolve("ok"));
+        socket.once("error", (e: NodeJS.ErrnoException) => resolve(e.code));
+        socket.once("close", () => socket.destroy());
+        socket.once("connect", () => socket.destroy());
+      });
+    const server = http.createServer((_req, res) => res.end("ok"));
+    const other = net.createServer((socket) => socket.destroy());
+    const { port } = await listen(server, 0, "127.0.0.1");
+    const { port: unlisted } = await listen(other, 0, "127.0.0.1");
+
+    setBindAddress(unroutableAddress());
+    expect(await dial(port)).toBe("EADDRNOTAVAIL");
+    expect(allowLocal(`http://127.0.0.1:${port}/api?q={query}`)).toBe(true);
+    expect(await dial(port)).toBe("ok");
+    // fetch hands the socket its port as text; it is the same destination.
+    const res = await fetch(`http://127.0.0.1:${port}/`, { headers: { Connection: "close" } });
+    expect(await res.text()).toBe("ok");
+    // By exact port: another service on this machine is still bound.
+    expect(await dial(unlisted)).toBe("EADDRNOTAVAIL");
+
+    // Down, a new connection fails closed like everything else.
+    setBindAddress(null);
+    expect(await dial(port)).toBe("EADDRNOTAVAIL");
+
+    // The list does not outlive the shim.
+    uninstallBindShim();
+    setBindAddress(unroutableAddress());
+    expect(await dial(port)).toBe("EADDRNOTAVAIL");
+    server.closeAllConnections();
+    await close(server);
+    await close(other);
+  });
+
+  it("lists only a loopback address, written out or as localhost", () => {
+    expect(allowLocal("http://127.0.0.1/api")).toBe(true);
+    expect(allowLocal("https://127.8.9.10:9117/api")).toBe(true);
+    expect(allowLocal("http://[::1]:8080/api")).toBe(true);
+    expect(allowLocal("http://localhost:9117/api")).toBe(true);
+    for (const url of [
+      "http://localhost.example.org:9117/api",
+      "http://127.0.0.1.example.org/api",
+      "http://10.0.0.5:9117/api",
+      "http://192.168.1.20/api",
+      "http://0.0.0.0:9117/api",
+      "not an address",
+    ]) {
+      expect(allowLocal(url), url).toBe(false);
+    }
+  });
+
   it("clears back to pass-through and restores the prototypes on uninstall", async () => {
     setBindAddress("127.0.0.1");
     clearBindAddress();
@@ -173,5 +233,34 @@ describe("bind shim", () => {
     const b = net.createServer();
     expect((await listen(b, 0)).address).not.toBe("127.0.0.1");
     await close(b);
+  });
+});
+
+describe("localhostAsAddress", () => {
+  afterEach(() => uninstallBindShim());
+
+  it("leaves the address as written while no interface is bound", () => {
+    expect(localhostAsAddress("http://localhost:9117/api")).toBe("http://localhost:9117/api");
+  });
+
+  it("writes localhost as the loopback address while one is bound, up or down", () => {
+    for (const address of ["127.0.0.1", null]) {
+      setBindAddress(address);
+      expect(localhostAsAddress("http://localhost:9117/api?q={query}&t=search")).toBe(
+        "http://127.0.0.1:9117/api?q={query}&t=search",
+      );
+    }
+    expect(localhostAsAddress("https://LOCALHOST/x")).toBe("https://127.0.0.1/x");
+    expect(localhostAsAddress("http://localhost")).toBe("http://127.0.0.1");
+    expect(localhostAsAddress("http://me:pw@localhost:1/x")).toBe("http://me:pw@127.0.0.1:1/x");
+    for (const url of [
+      "http://localhost.example.org/x",
+      "http://notlocalhost:1/x",
+      "http://index.example/localhost",
+      "http://index.example/?next=http://localhost/",
+      "magnet:?xt=urn:btih:localhost",
+    ]) {
+      expect(localhostAsAddress(url)).toBe(url);
+    }
   });
 });

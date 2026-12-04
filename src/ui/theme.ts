@@ -1,4 +1,4 @@
-import type { SourceId } from "../sources/types";
+import { CUSTOM_SOURCE_PREFIX, type BuiltInSourceId, type SourceId } from "../sources/types";
 
 export const COLOR = {
   accent: "#a78bfa",
@@ -28,7 +28,7 @@ export const RULE = "#6b6577";
 
 export const GUTTER = 2;
 
-export const SOURCE_STYLE: Record<SourceId, { tag: string; color: string }> = {
+const SOURCE_STYLE: Record<BuiltInSourceId, { tag: string; color: string }> = {
   fitgirl: { tag: "FG", color: COLOR.accent },
   yts: { tag: "YTS", color: COLOR.good },
   eztv: { tag: "EZTV", color: COLOR.warn },
@@ -44,7 +44,13 @@ export const SOURCE_STYLE: Record<SourceId, { tag: string; color: string }> = {
 // neutral tag rather than indexing SOURCE_STYLE and crashing on `undefined`.
 export function sourceStyle(id?: SourceId): { tag: string; color: string } {
   const s = id ? (SOURCE_STYLE as Record<string, { tag: string; color: string }>)[id] : undefined;
-  return s ?? { tag: "•", color: COLOR.alt };
+  if (s) return s;
+  // An indexer the user added carries its own name, cut to the Src column, in
+  // the one neutral color so every user-added row reads the same way.
+  const own = id?.startsWith(CUSTOM_SOURCE_PREFIX)
+    ? id.slice(CUSTOM_SOURCE_PREFIX.length).replace(/[^a-z0-9]/gi, "").slice(0, 4).toUpperCase()
+    : "";
+  return { tag: own || "•", color: COLOR.alt };
 }
 
 function rgb(hex: string): [number, number, number] {

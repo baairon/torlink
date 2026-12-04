@@ -87,8 +87,14 @@ export function extractMagnet(bodyText: string): string | null {
   if (raw.startsWith("{")) {
     try {
       const obj = JSON.parse(raw) as Record<string, unknown>;
-      const val = obj.magnet ?? obj.infohash ?? obj.infoHash ?? obj.hash;
-      return typeof val === "string" && val.trim() ? val.trim() : null;
+      // The first one that holds something. The link leads: a search row
+      // posted as it came is added through its .torrent whenever it has one,
+      // because a magnet built from its info hash knows nothing of a private
+      // torrent.
+      const val = [obj.link, obj.magnet, obj.infohash, obj.infoHash, obj.hash].find(
+        (v) => typeof v === "string" && v.trim(),
+      );
+      return typeof val === "string" ? val.trim() : null;
     } catch {
       return null;
     }
@@ -315,14 +321,20 @@ export async function handleApi(
     if (bytes) {
       const parsed = await magnetFromTorrentBytes(bytes);
       if (!parsed) return { status: 400, body: { error: "invalid .torrent" } };
-      const outcome = await addInput(runtime, parsed.magnet, addOptions);
+      // The bytes themselves, not the magnet read out of them, so the file is
+      // kept and the download starts from it.
+      const outcome = await addInput(runtime, bytes, addOptions);
       if (outcome === "invalid") return { status: 400, body: { error: "invalid .torrent" } };
       return { status: 200, body: { ok: true, outcome, infoHash: parsed.infoHash } };
     }
     const magnet = extractMagnet(bodyText);
-    if (!magnet) return { status: 400, body: { error: "missing magnet, info hash or .torrent" } };
+    if (!magnet) {
+      return { status: 400, body: { error: "missing magnet, info hash, torrent link or .torrent" } };
+    }
     const outcome = await addInput(runtime, magnet, addOptions);
-    if (outcome === "invalid") return { status: 400, body: { error: "invalid magnet or info hash" } };
+    if (outcome === "invalid") {
+      return { status: 400, body: { error: "invalid magnet, info hash or torrent link" } };
+    }
     return { status: 200, body: { ok: true, outcome } };
   }
   if (method === "POST" && urlPath === "/control") {

@@ -5,8 +5,11 @@ import { describe, expect, it } from "vitest";
 import {
   deleteTorrentMeta,
   exportTorrentMeta,
+  keepTorrent,
   saveTorrentMeta,
   torrentExportName,
+  torrentMetaExists,
+  torrentMetaPath,
 } from "./persist";
 
 describe("torrent metadata export", () => {
@@ -41,5 +44,27 @@ describe("torrent metadata export", () => {
     } finally {
       await fs.rm(outDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("keepTorrent", () => {
+  const base = { name: "Kept", magnet: "magnet:?xt=urn:btih:kept" };
+
+  it("stores the .torrent it came from before handing the queue its input", async () => {
+    const id = `keep-${Date.now()}`;
+    const data = new Uint8Array([100, 1, 2, 3]);
+    try {
+      const input = await keepTorrent({ ...base, infoHash: id, torrentFile: data, private: true });
+      expect(input).toEqual({ id, ...base, private: true });
+      await expect(fs.readFile(torrentMetaPath(id))).resolves.toEqual(Buffer.from(data));
+    } finally {
+      deleteTorrentMeta(id);
+    }
+  });
+
+  it("passes a plain magnet through and stores nothing", async () => {
+    const id = `keep-magnet-${Date.now()}`;
+    expect(await keepTorrent({ ...base, infoHash: id })).toEqual({ id, ...base });
+    expect(torrentMetaExists(id)).toBe(false);
   });
 });

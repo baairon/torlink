@@ -5,7 +5,7 @@ import React from "react";
 import { render } from "ink-testing-library";
 import { Box, Text } from "ink";
 import { StoreContext, type Store } from "../src/ui/store";
-import { COLOR, GUTTER, ICON, SOURCE_STYLE } from "../src/ui/theme";
+import { COLOR, GUTTER, ICON, sourceStyle } from "../src/ui/theme";
 import { Logo } from "../src/ui/components/Logo";
 import { Rule } from "../src/ui/components/Rule";
 import { Footer } from "../src/ui/components/Footer";
@@ -202,7 +202,7 @@ save(
               </Box>
               {browseResults.map((r, i) => {
                 const here = i === 0;
-                const ss = SOURCE_STYLE[r.source];
+                const ss = sourceStyle(r.source);
                 return (
                   <Box key={r.infoHash}>
                     <Box width={GUTTER} flexShrink={0}>

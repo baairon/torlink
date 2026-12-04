@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Box, Text, useInput } from "ink";
-import { useStore, CATEGORIES } from "../store";
+import { useStore, CATEGORIES, type DownloadInput } from "../store";
 import { Spinner } from "./Spinner";
 import { SearchBar } from "./SearchBar";
 import { TextField } from "./TextField";
@@ -13,7 +13,7 @@ import { sortResults, nextSort, sortLabel, sortArrow, type Sort, type SortField 
 import { filterResults } from "../filter";
 import { COLOR, GUTTER, ICON, sourceStyle } from "../theme";
 import { cleanText, formatBytes, formatCount, formatRelative, stripControl, truncate } from "../../util/format";
-import type { Source, TorrentResult } from "../../sources/types";
+import { LINK_KEY, type Source, type TorrentResult } from "../../sources/types";
 
 type Mode = "list" | "search" | "detail" | "filter";
 
@@ -79,20 +79,31 @@ function Detail({ r, width }: { r: TorrentResult; width: number }) {
           <DetailRow label="Files" value={<Text dimColor>{String(r.numFiles)}</Text>} />
         ) : null}
         {date ? <DetailRow label="Added" value={<Text dimColor>{date}</Text>} /> : null}
+        {/* A row that attaches its .torrent file is added through it. Until that
+            file is read it may have no info hash and no magnet; the file's
+            address is never shown, it can hold a key. */}
         <DetailRow
           label="Hash"
           value={
-            <Text color={COLOR.alt} dimColor wrap="truncate-end">
-              {stripControl(r.infoHash)}
-            </Text>
+            r.infoHash.startsWith(LINK_KEY) ? (
+              <Text dimColor>known once added</Text>
+            ) : (
+              <Text color={COLOR.alt} dimColor wrap="truncate-end">
+                {stripControl(r.infoHash)}
+              </Text>
+            )
           }
         />
         <DetailRow
           label="Magnet"
           value={
-            <Text color={COLOR.alt} dimColor wrap="truncate-end">
-              {stripControl(r.magnet)}
-            </Text>
+            !r.magnet ? (
+              <Text dimColor>none, added through its torrent file</Text>
+            ) : (
+              <Text color={COLOR.alt} dimColor wrap="truncate-end">
+                {stripControl(r.magnet)}
+              </Text>
+            )
           }
         />
       </Box>
@@ -195,26 +206,19 @@ export function Results() {
   const listHeight = Math.max(3, panelOuter - 4);
   const pageJump = Math.max(1, listHeight - 1);
 
-  const openDownload = (r: TorrentResult): void =>
-    startDownload({
-      id: r.infoHash,
-      name: r.name,
-      magnet: r.magnet,
-      source: r.source,
-      sizeBytes: r.sizeBytes,
-    });
+  const toInput = (r: TorrentResult): DownloadInput => ({
+    id: r.infoHash,
+    name: r.name,
+    magnet: r.magnet,
+    source: r.source,
+    sizeBytes: r.sizeBytes,
+    ...(r.link !== undefined ? { link: r.link } : {}),
+  });
+
+  const openDownload = (r: TorrentResult): void => startDownload(toInput(r));
 
   const openDownloadTo = (rs: TorrentResult[], onQueued?: () => void): void =>
-    requestDownloadTo(
-      rs.map((r) => ({
-        id: r.infoHash,
-        name: r.name,
-        magnet: r.magnet,
-        source: r.source,
-        sizeBytes: r.sizeBytes,
-      })),
-      onQueued,
-    );
+    requestDownloadTo(rs.map(toInput), onQueued);
 
   const copyResultMagnet = (r: TorrentResult): void =>
     copyMagnet({ name: r.name, magnet: r.magnet });
@@ -297,8 +301,7 @@ export function Results() {
       } else if (input === "d" && detail) openDownload(detail);
       else if (input === "D" && detail) openDownloadTo([detail]);
       else if (input === "y" && detail) copyResultMagnet(detail);
-      else if (input === "e" && detail)
-        fetchAndExportTorrent({ id: detail.infoHash, name: detail.name, magnet: detail.magnet });
+      else if (input === "e" && detail) fetchAndExportTorrent(toInput(detail));
     },
     { isActive: focused && mode === "detail" },
   );

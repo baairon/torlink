@@ -16,15 +16,21 @@ class FakeClient extends EventEmitter {
     return super.on(event, listener);
   }
   added: string[] = [];
+  // The options of every add, and the torrent each returned.
+  addedOpts: unknown[] = [];
+  torrents: EventEmitter[] = [];
   constructor(opts?: Record<string, unknown>) {
     super();
     if (failConstruct) throw new Error("no native module");
     constructorCalls.push(opts ?? {});
     clients.push(this);
   }
-  add(source: string): EventEmitter {
+  add(source: string, opts?: unknown): EventEmitter {
     this.added.push(source);
-    return Object.assign(new EventEmitter(), { wires: [] as { type: string }[] });
+    this.addedOpts.push(opts);
+    const torrent = Object.assign(new EventEmitter(), { wires: [] as { type: string }[] });
+    this.torrents.push(torrent);
+    return torrent;
   }
   destroy(cb?: () => void): void {
     this.destroyed = true;
@@ -431,6 +437,45 @@ describe("TorrentEngine.reconfigure (#164)", () => {
     const { TorrentEngine } = await import("./engine");
     const engine = new TorrentEngine({ peerPort: 51413 });
     expect(engine.reconfigure({ dhtPort: 51413 })).toEqual({ ok: false, error: "dhtPort must differ from peerPort" });
+    engine.destroy();
+  });
+});
+
+describe("TorrentEngine private torrents", () => {
+  it("tells webtorrent a torrent is private only when it is, and says so when the metadata does", async () => {
+    const { TorrentEngine } = await import("./engine");
+    const engine = new TorrentEngine();
+    engine.add("open", MAGNET, "/downloads", {}, ["udp://t.example:1/announce"]);
+    const onMetadata = vi.fn();
+    engine.add("closed", MAGNET, "/downloads", { onMetadata }, [], true);
+    const client = clients[0]!;
+    expect(client.addedOpts).toStrictEqual([
+      { path: "/downloads", announce: ["udp://t.example:1/announce"] },
+      { path: "/downloads", private: true },
+    ]);
+
+    Object.assign(client.torrents[1]!, { name: "Closed", length: 10, files: [{}], private: true });
+    client.torrents[1]!.emit("metadata");
+    expect(onMetadata).toHaveBeenCalledWith({
+      name: "Closed",
+      total: 10,
+      files: 1,
+      torrentFile: undefined,
+      private: true,
+    });
+    engine.destroy();
+  });
+
+  it("keeps a private torrent private when it is attached again after the interface comes back", async () => {
+    vi.useFakeTimers();
+    const { TorrentEngine } = await import("./engine");
+    let current = table({});
+    const engine = new TorrentEngine({ interface: "wg0", interfaces: () => current, guardIntervalMs: 100 });
+    engine.add("closed", MAGNET, "/downloads", {}, [], true);
+    expect(clients).toHaveLength(0);
+    current = table({ wg0: "10.2.0.2" });
+    await vi.advanceTimersByTimeAsync(100 + RESUME_SETTLE_MS);
+    expect(clients.at(-1)!.addedOpts).toStrictEqual([{ path: "/downloads", private: true }]);
     engine.destroy();
   });
 });

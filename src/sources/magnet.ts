@@ -16,10 +16,16 @@ const TRACKERS = [
 
 // extraTrackers come first and win on duplicates: a torrent that carries its own
 // announce list means that list, and the public defaults are only a fallback.
-export function buildMagnet(infoHash: string, name: string, extraTrackers: string[] = []): string {
+// A private torrent takes no fallback at all (see torrentFile.ts).
+export function buildMagnet(
+  infoHash: string,
+  name: string,
+  extraTrackers: string[] = [],
+  fallback: readonly string[] = TRACKERS,
+): string {
   const dn = encodeURIComponent(name);
   const seen = new Set<string>();
-  const trackers = [...extraTrackers, ...TRACKERS].filter((t) => {
+  const trackers = [...extraTrackers, ...fallback].filter((t) => {
     const url = t.trim();
     if (!url || seen.has(url)) return false;
     seen.add(url);
@@ -59,6 +65,10 @@ export interface ParsedMagnet {
   infoHash: string;
   name: string;
   magnet: string;
+  // Only on what was read out of a .torrent file: the file's own bytes, and
+  // whether it marks its torrent private (BEP 27).
+  torrentFile?: Uint8Array;
+  private?: boolean;
 }
 
 export function parseMagnet(input: string): ParsedMagnet | null {

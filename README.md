@@ -51,6 +51,8 @@ A short, hand-picked list of trusted sources:
 
 Games are the only category that can run code, so they come from FitGirl alone, a repacker with a long, trusted track record; everything else is plain video and subtitles. If a source is down, the search carries on without it, and torlink tells you which one is offline.
 
+You can add your own indexers too. Point torlink at any search that answers with a feed, and its results show up beside the built-in sources, tagged with the name you gave it. `torlnk --help` shows how.
+
 ## Headless
 
 torlink also runs without the TUI, for servers and seedboxes:

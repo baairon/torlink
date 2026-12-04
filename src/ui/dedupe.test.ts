@@ -78,6 +78,24 @@ describe("dedupeResults", () => {
     expect(out[0]!.added).toBe(1_700_000_000);
   });
 
+  it("keeps a row's .torrent link whichever row wins, with a magnet to copy when one had it", () => {
+    const link = "https://index.example/dl/1?key=s3cret";
+    const viaFile = row({ source: "custom:mine", magnet: "", link, seeders: 1 });
+    const viaMagnet = row({ source: "yts", seeders: 9 });
+    for (const list of [
+      [viaFile, viaMagnet],
+      [viaMagnet, viaFile],
+    ]) {
+      expect(dedupeResults(list)).toEqual([{ ...viaMagnet, link }]);
+    }
+    // The row with the file wins: it borrows the other's magnet.
+    expect(dedupeResults([{ ...viaFile, seeders: 20 }, viaMagnet])).toEqual([
+      { ...viaFile, seeders: 20, magnet: viaMagnet.magnet },
+    ]);
+    // Nothing but files on both sides: still no magnet.
+    expect(dedupeResults([viaFile, { ...viaFile, seeders: 0 }])[0]!.magnet).toBe("");
+  });
+
   it("keeps the first row when seeders tie", () => {
     const out = dedupeResults([
       row({ source: "nyaa", seeders: 10 }),

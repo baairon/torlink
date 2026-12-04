@@ -18,6 +18,8 @@ export interface HistoryItem {
   // API. Overrides the daemon-wide --seed-time; 0 means never stop seeding
   // this one. Absent = inherit whatever the daemon was started with.
   seedTimeMs?: number;
+  // See QueueItem.private.
+  private?: boolean;
 }
 
 const write = serializeWrites();

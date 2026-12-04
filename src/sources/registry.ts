@@ -7,7 +7,7 @@ import { tpbMovies, tpbTv } from "./piratebay";
 import { yts } from "./yts";
 import type { Source, SourceGroup, SourceId } from "./types";
 
-export const SOURCES: readonly Source[] = [
+const BUILT_IN: readonly Source[] = [
   fitgirl,
   yts,
   tpbMovies,
@@ -17,6 +17,18 @@ export const SOURCES: readonly Source[] = [
   subsplease,
   bittorrented,
 ];
+
+// The built-in list, then the indexers the user added in config.json. One array,
+// filled in place at startup before anything searches, so every reader of
+// SOURCES sees the same list without being handed it.
+const all: Source[] = [...BUILT_IN];
+
+export const SOURCES: readonly Source[] = all;
+
+export function setCustomSources(custom: readonly Source[]): void {
+  all.length = BUILT_IN.length;
+  all.push(...custom);
+}
 
 export const DEFAULT_SOURCE: Source = SOURCES[0]!;
 

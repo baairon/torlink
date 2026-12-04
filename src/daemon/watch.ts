@@ -1,8 +1,9 @@
 // Headless watch-folder mode: torlnk watches a directory and downloads any
 // torrent dropped into it. This is the "blackhole" pattern torrent clients use
 // so other tools (a seedbox web app, a script, curl) can hand off a torrent by
-// writing a file — no keypress, no TUI. Drop a `.torrent` file, or a `.magnet`
-// / `.txt` file whose contents are a magnet URI or a bare info hash.
+// writing a file: no keypress, no TUI. Drop a `.torrent` file, or a `.magnet`
+// / `.txt` file whose contents are a magnet URI, a bare info hash or a link to
+// a `.torrent`.
 
 import { promises as fs } from "node:fs";
 import path from "node:path";
@@ -26,7 +27,7 @@ export function isWatchCandidate(name: string): boolean {
 }
 
 // A dropped text file may have a trailing newline, comments, or blank lines.
-// Take the first non-empty, non-comment line as the magnet / info hash.
+// Take the first non-empty, non-comment line as the magnet, info hash or link.
 export function firstMeaningfulLine(text: string): string | null {
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();

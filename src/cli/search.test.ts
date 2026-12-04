@@ -81,6 +81,25 @@ describe("runSearch", () => {
     ]);
   });
 
+  it("prints a row added through its .torrent with its link and no made-up hash", async () => {
+    const linked = (key: string, seeders: number): TorrentResult => ({
+      ...result(key, seeders, 100, "yts"),
+      magnet: "",
+      link: `https://index.example/dl/${seeders}?key=s3cret`,
+    });
+    const hash = "a".repeat(40);
+    searchMock.mockImplementation(async (source) =>
+      source.id === "yts" ? [linked("link:0123456789abcdef", 9), linked("link:fedcba9876543210", 8), linked(hash, 7)] : [],
+    );
+    const { document } = await runSearch({ query: "example", category: "movies" });
+    // Two rows with no hash stay two rows; neither prints torlink's own key.
+    expect(document.results.map((r) => [r.infoHash, r.magnet, r.link])).toEqual([
+      ["", "", "https://index.example/dl/9?key=s3cret"],
+      ["", "", "https://index.example/dl/8?key=s3cret"],
+      [hash, "", "https://index.example/dl/7?key=s3cret"],
+    ]);
+  });
+
   it("exits successfully when every source returns an empty result", async () => {
     searchMock.mockResolvedValue([]);
 

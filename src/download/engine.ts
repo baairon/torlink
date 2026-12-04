@@ -33,6 +33,8 @@ export interface TorrentMeta {
   // persist it so a later re-seed can verify the on-disk file without having to
   // re-fetch metadata from the swarm (which a bare magnet would require).
   torrentFile?: Uint8Array;
+  // The metadata marks the torrent private (BEP 27).
+  private?: boolean;
 }
 
 export interface AddHandlers {
@@ -71,6 +73,7 @@ interface Registration {
   dir: string;
   handlers: AddHandlers;
   announce?: string[];
+  private?: boolean;
 }
 
 // How long a torn-down client gets to release its sockets before the next one
@@ -334,7 +337,10 @@ export class TorrentEngine {
   // thunk returning one). Seeding an existing file passes the stored .torrent
   // path so webtorrent can verify it locally instead of re-fetching metadata
   // from the swarm. `announce` supplements whatever trackers are already in
-  // the source URI; webtorrent dedupes internally.
+  // the source URI; webtorrent dedupes internally. `isPrivate` tells webtorrent
+  // the torrent is private before it has read a byte of metadata, so a start
+  // from a magnet keeps off the DHT and peer exchange the same as a start from
+  // the .torrent does.
   //
   // While the bound interface is down, or a rebuild is in flight, this only
   // records the torrent; it is attached when the client is back.
@@ -344,12 +350,14 @@ export class TorrentEngine {
     dir: string,
     handlers: AddHandlers,
     announce?: string[],
+    isPrivate?: boolean,
   ): void {
     const reg: Registration = {
       source,
       dir,
       handlers,
       ...(announce && announce.length > 0 ? { announce } : {}),
+      ...(isPrivate ? { private: true } : {}),
     };
     this.registry.set(id, reg);
     if (!this.online || this.rebuilding) return;
@@ -379,7 +387,11 @@ export class TorrentEngine {
       // not construct is an error on this torrent, never an uncaught exception.
       const client = this.ensureClient();
       const source = typeof reg.source === "function" ? reg.source() : reg.source;
-      const opts = reg.announce ? { path: reg.dir, announce: reg.announce } : { path: reg.dir };
+      const opts = {
+        path: reg.dir,
+        ...(reg.announce ? { announce: reg.announce } : {}),
+        ...(reg.private ? { private: true } : {}),
+      };
       torrent = client.add(source, opts);
     } catch (e) {
       this.registry.delete(id);
@@ -395,6 +407,7 @@ export class TorrentEngine {
         total: torrent.length,
         files: torrent.files?.length ?? 0,
         torrentFile: torrent.torrentFile,
+        ...(torrent.private ? { private: true } : {}),
       });
     });
     torrent.on("ready", () => {

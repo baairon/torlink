@@ -13,6 +13,7 @@ import {
   parseNetworkPatch,
 } from "./serve";
 import type { Runtime } from "./runtime";
+import { deleteTorrentMeta, torrentMetaPath } from "../download/persist";
 
 const HASH = "abcdef0123456789abcdef0123456789abcdef01";
 const MAGNET = `magnet:?xt=urn:btih:${HASH}&dn=Example`;
@@ -42,8 +43,20 @@ describe("extractMagnet", () => {
   it("accepts a raw magnet body", () => {
     expect(extractMagnet(MAGNET)).toBe(MAGNET);
   });
+  it("reads a torrent link, and takes a search row as it was printed", () => {
+    const link = "https://index.example/dl/1?key=s3cret";
+    expect(extractMagnet(JSON.stringify({ link }))).toBe(link);
+    // A row added through its .torrent prints an empty magnet and info hash.
+    expect(extractMagnet(JSON.stringify({ infoHash: "", magnet: "", link }))).toBe(link);
+    // The link leads whatever else the row carries: the file says whether the
+    // torrent is private, and a hash or a magnet does not.
+    expect(extractMagnet(JSON.stringify({ infoHash: HASH, magnet: "", link }))).toBe(link);
+    expect(extractMagnet(JSON.stringify({ magnet: MAGNET, link }))).toBe(link);
+  });
   it("returns null for empty or unusable bodies", () => {
     expect(extractMagnet("")).toBeNull();
+    expect(extractMagnet(`{"magnet":"","link":" "}`)).toBeNull();
+    expect(extractMagnet(`{"link":7}`)).toBeNull();
     expect(extractMagnet("{bad json")).toBeNull();
     expect(extractMagnet(`{"other":1}`)).toBeNull();
   });
@@ -97,6 +110,38 @@ describe("handleApi", () => {
     const res = await handleApi(runtime, null, "POST", "/add", undefined, `{"magnet":"nope"}`);
     expect(res.status).toBe(400);
     expect(add).not.toHaveBeenCalled();
+  });
+
+  it("keeps an uploaded .torrent, so the download starts from the file", async () => {
+    const own = "http://own.example.org/announce?pk=xyz";
+    const bytes = Buffer.from(
+      `d8:announce${own.length}:${own}4:infod6:lengthi1024e4:name9:serve.bin12:piece lengthi16384e` +
+        `6:pieces20:${"p".repeat(20)}7:privatei1eee`,
+    );
+    const body = JSON.stringify({ torrent: bytes.toString("base64") });
+    const res = await handleApi(runtime, null, "POST", "/add", undefined, body);
+    expect(res.body).toMatchObject({ ok: true, outcome: "added" });
+    const input = add.mock.calls[0]![0] as { id: string; magnet: string; private?: boolean };
+    try {
+      expect(input.private).toBe(true);
+      expect(input.magnet).toBe(
+        `magnet:?xt=urn:btih:${input.id}&dn=serve.bin&tr=${encodeURIComponent(own)}`,
+      );
+      expect((await fs.readFile(torrentMetaPath(input.id))).equals(bytes)).toBe(true);
+    } finally {
+      deleteTorrentMeta(input.id);
+    }
+  });
+
+  it("400s a torrent link that leads to no torrent, without quoting it", async () => {
+    // fetch refuses port 1 outright, so the link never answers.
+    const body = JSON.stringify({ magnet: "", link: "http://127.0.0.1:1/dl?key=s3cret" });
+    const res = await handleApi(runtime, null, "POST", "/add", undefined, body);
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: "invalid magnet, info hash or torrent link" });
+    expect(add).not.toHaveBeenCalled();
+    const none = await handleApi(runtime, null, "POST", "/add", undefined, "{}");
+    expect(none.body).toEqual({ error: "missing magnet, info hash, torrent link or .torrent" });
   });
 
   it("400s a .torrent file path (no filesystem reach over HTTP)", async () => {

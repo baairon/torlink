@@ -2,6 +2,7 @@ import { promises as fs, mkdirSync, writeFileSync, renameSync, existsSync, rmSyn
 import path from "node:path";
 import { queueFile, seedsFile, torrentsDir } from "../config/paths";
 import { serializeWrites, writeJsonAtomic } from "../util/atomic";
+import type { ParsedMagnet } from "../sources/magnet";
 import type { QueueItem } from "./types";
 
 const write = serializeWrites();
@@ -90,6 +91,24 @@ export async function saveTorrentMeta(id: string, data: Uint8Array): Promise<voi
     await fs.writeFile(tmp, data);
     await fs.rename(tmp, file);
   } catch {}
+}
+
+// What the queue is handed for something read out of a .torrent file, with the
+// file kept first. A download whose file is on disk starts from it instead of
+// from its magnet (DownloadQueue.startEngine), so it has the piece hashes and
+// the torrent's own trackers from the first moment, and the private flag rides
+// along so nothing else is ever announced to (BEP 27). A plain magnet passes
+// through unchanged.
+export async function keepTorrent(
+  parsed: ParsedMagnet,
+): Promise<{ id: string; name: string; magnet: string; private?: boolean }> {
+  if (parsed.torrentFile) await saveTorrentMeta(parsed.infoHash, parsed.torrentFile);
+  return {
+    id: parsed.infoHash,
+    name: parsed.name,
+    magnet: parsed.magnet,
+    ...(parsed.private ? { private: true } : {}),
+  };
 }
 
 export async function exportTorrentMeta(id: string, name: string, dir: string): Promise<string | null> {

@@ -1,9 +1,16 @@
 import type { SearchCategory } from "./args";
 import { cachedSearch } from "../sources/cache";
+import { feedReportOf } from "../sources/feed";
 import { SOURCES, sourcesByGroup } from "../sources/registry";
 import { dedupeResults } from "../ui/dedupe";
 import { defaultOrder } from "../ui/sort";
-import type { Source, SourceGroup, SourceId, TorrentResult } from "../sources/types";
+import {
+  LINK_KEY,
+  type Source,
+  type SourceGroup,
+  type SourceId,
+  type TorrentResult,
+} from "../sources/types";
 import { HttpError } from "../util/net";
 
 type OutputCategory = SearchCategory | "all";
@@ -13,6 +20,10 @@ interface SourceOutcome {
   count: number;
   error: string | null;
   code: string | null;
+  // Only on an indexer the user added: the rows its feed held, and how many of
+  // them were dropped for carrying no magnet link, .torrent file or info hash.
+  read?: number;
+  skipped?: number;
 }
 
 export interface SearchDocument {
@@ -121,6 +132,7 @@ export async function runSearch(options: {
             count: results.length,
             error: null,
             code: null,
+            ...feedReportOf(results),
           } satisfies SourceOutcome,
         };
       } catch (error) {
@@ -150,7 +162,13 @@ export async function runSearch(options: {
     collected.push(...attempt.results);
   }
 
-  const results = defaultOrder(dedupeResults(collected));
+  // A row that only links its .torrent has no info hash until that file is
+  // read. What the list tells it apart by is torlink's own key, not something
+  // the torrent is known by, so the document prints it empty. After the merge:
+  // rows with an empty hash would all fold into one.
+  const results = defaultOrder(dedupeResults(collected)).map((r) =>
+    r.infoHash.startsWith(LINK_KEY) ? { ...r, infoHash: "" } : r,
+  );
   return {
     document: {
       query: options.query,

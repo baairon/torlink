@@ -4,7 +4,7 @@ import { promises as fs } from "node:fs";
 import { loadConfig, saveConfig, type Config } from "../config/config";
 import { normalizeDownloadDir } from "../config/folder";
 import { DownloadQueue } from "../download/queue";
-import { loadQueue, loadSeeds } from "../download/persist";
+import { keepTorrent, loadQueue, loadSeeds } from "../download/persist";
 import { loadHistory } from "../download/history";
 import { reconcileQueue } from "../download/reconcile";
 import {
@@ -33,6 +33,7 @@ import {
   type Store,
   type View,
 } from "./store";
+import { linkReader } from "./links";
 import { Logo } from "./components/Logo";
 import { Sidebar, RAIL_WIDTH } from "./components/Sidebar";
 import { Rule } from "./components/Rule";
@@ -72,12 +73,16 @@ export function App({
   initialTorrent,
   inbox,
   playlist,
+  startupNotice,
   onQuit,
 }: {
   initialMagnet?: string;
   initialTorrent?: string;
   inbox?: Inbox | null;
   playlist?: boolean;
+  // One line to show once the app is up: what startup had to leave out of
+  // config.json.
+  startupNotice?: string;
   onQuit?: () => void;
 } = {}) {
   useMouseWheel();
@@ -132,6 +137,8 @@ export function App({
   const [updateVersion, setUpdateVersion] = useState<string | null>(null);
   const [recovered, setRecovered] = useState(false);
   const booting = useRef(false);
+  // Reads the .torrent of a row that attaches one, when the row is added.
+  const links = useMemo(() => linkReader(), []);
 
   useEffect(() => {
     if (booting.current) return;
@@ -168,6 +175,8 @@ export function App({
       if (safeBoot) {
         setRecovered(true);
         setNotice("Recovered from a crashed start · downloads paused");
+      } else if (startupNotice) {
+        setNotice(startupNotice);
       }
       const launch = initialMagnet
         ? parseInput(initialMagnet)
@@ -176,10 +185,7 @@ export function App({
           : null;
       if (launch) {
         await fs.mkdir(cfg.downloadDir, { recursive: true }).catch(() => {});
-        q.add(
-          { id: launch.infoHash, name: launch.name, magnet: launch.magnet },
-          cfg.downloadDir,
-        );
+        q.add(await keepTorrent(launch), cfg.downloadDir);
         setView("browser");
         setSection("downloads");
         setRegion("content");
@@ -285,16 +291,38 @@ export function App({
     [config, setConfig, closeFolderPrompt],
   );
 
+  // Where the user is. Reading a row's .torrent can take a while, and the view
+  // follows the add only if they are still where they asked for it.
+  const place = useRef({ at: "", typing: false });
+  place.current = { at: `${view}/${section}/${region}`, typing: captureMode === "text" };
+
   const startDownload = useCallback(
     (input: DownloadInput) => {
       if (!config || !queue) return;
-      void fs.mkdir(config.downloadDir, { recursive: true }).catch(() => {});
-      queue.add(input, config.downloadDir);
-      setNotice(`Added: ${truncate(cleanText(input.name), 40)}`);
-      setSection("downloads");
-      setRegion("content");
+      const add = (ready: DownloadInput, follow = true): void => {
+        void fs.mkdir(config.downloadDir, { recursive: true }).catch(() => {});
+        queue.add(ready, config.downloadDir);
+        setNotice(`Added: ${truncate(cleanText(ready.name), 40)}`);
+        if (!follow) return;
+        setSection("downloads");
+        setRegion("content");
+      };
+      if (!input.link) {
+        add(input);
+        return;
+      }
+      // The row attaches its .torrent, so that is read first (links.ts). A
+      // failure is said once every link asked for alongside it has been tried.
+      setNotice(`Reading torrent file: ${truncate(cleanText(input.name), 40)}`);
+      const { at } = place.current;
+      void (async () => {
+        const ready = await links.resolve(input);
+        if (ready) add(ready, place.current.at === at && !place.current.typing);
+        const failed = links.failures();
+        if (failed) setNotice(failed);
+      })();
     },
-    [config, queue],
+    [config, queue, links],
   );
 
   const requestDownloadTo = useCallback(
@@ -319,21 +347,25 @@ export function App({
       setPendingDownload(null);
       const dir = normalizeDownloadDir(raw);
       if (!queue || !inputs || !dir) return;
+      const { at } = place.current;
       // add() ignores the dir for anything already active, so don't claim a
       // folder that won't be used. Failed items fall through: a re-add with a
       // fresh dir is exactly how a bad-disk download gets redirected.
-      const queued = queue.getItems();
-      const fresh = inputs.filter((input) => {
-        const existing = queued.find((it) => it.id === input.id);
+      const isNew = (input: DownloadInput): boolean => {
+        const existing = queue.getItems().find((it) => it.id === input.id);
         return !existing || existing.status === "failed";
-      });
-      if (fresh.length === 0) {
+      };
+      const alreadyQueued = (): void => {
         onQueued?.();
         setNotice(
           inputs.length === 1
             ? `Already in queue: ${truncate(cleanText(inputs[0]!.name), 40)}`
             : `Already in queue: all ${inputs.length} torrents`,
         );
+      };
+      const fresh = inputs.filter(isNew);
+      if (fresh.length === 0) {
+        alreadyQueued();
         return;
       }
       void (async () => {
@@ -344,21 +376,43 @@ export function App({
           return;
         }
         setLastDownloadToDir(dir);
-        for (const input of fresh) queue.add(input, dir);
+        // Rows that attach a .torrent are read now that the folder is known to
+        // work (links.ts). One that cannot be read is left out and said so, and
+        // so is one whose file turns out to be a torrent already in the queue.
+        const ready: DownloadInput[] = [];
+        for (const input of fresh) {
+          const resolved = await links.resolve(input);
+          if (resolved && isNew(resolved)) ready.push(resolved);
+        }
+        const failed = links.failures();
+        if (ready.length === 0) {
+          if (failed) setNotice(failed);
+          else alreadyQueued();
+          return;
+        }
+        for (const input of ready) queue.add(input, dir);
         onQueued?.();
         setNotice(
-          fresh.length === 1
-            ? `Added: ${truncate(cleanText(fresh[0]!.name), 28)} → ${truncate(dir, 36)}`
-            : `Added ${fresh.length} torrents → ${truncate(dir, 36)}`,
+          failed ??
+            (ready.length === 1
+              ? `Added: ${truncate(cleanText(ready[0]!.name), 28)} → ${truncate(dir, 36)}`
+              : `Added ${ready.length} torrents → ${truncate(dir, 36)}`),
         );
+        if (place.current.at !== at || place.current.typing) return;
         setSection("downloads");
         setRegion("content");
       })();
     },
-    [queue, pendingDownload],
+    [queue, pendingDownload, links],
   );
 
   const copyMagnet = useCallback((input: { name: string; magnet: string }) => {
+    // A row added through its .torrent file has no magnet to hand out, and the
+    // file's address is not copied in its place: it can hold a key.
+    if (!input.magnet) {
+      setNotice(`No magnet link for ${truncate(cleanText(input.name), 32)}. Add it to get its torrent.`);
+      return;
+    }
     void (async () => {
       const ok = await writeClipboard(input.magnet);
       if (ok) {
@@ -396,24 +450,30 @@ export function App({
   );
 
   const fetchAndExportTorrent = useCallback(
-    (input: { id: string; name: string; magnet: string }) => {
+    (input: DownloadInput) => {
       if (!queue || !config) return;
       setNotice("Fetching torrent metadata…");
       void (async () => {
-        const file = await queue.fetchAndExportTorrent(input, config.downloadDir);
+        // A row that attaches its .torrent has it read and kept here, and the
+        // export below then finds it already on disk.
+        const ready = await links.resolve(input);
+        const file = ready && (await queue.fetchAndExportTorrent(ready, config.downloadDir));
         if (file) {
           setNotice(`Exported torrent file: ${truncate(file, 48)}`);
           return;
         }
-        setNotice(`Couldn't export torrent file for ${truncate(cleanText(input.name), 32)}.`);
+        setNotice(
+          links.failures("export") ??
+            `Couldn't export torrent file for ${truncate(cleanText(input.name), 32)}.`,
+        );
       })();
     },
-    [queue, config],
+    [queue, config, links],
   );
 
   // A .torrent dragged onto the terminal lands in the search field as a path.
-  // Read it, hand the queue the magnet built from its metadata, and say so when
-  // it can't be read rather than quietly searching for the path text.
+  // Read it, keep it, queue the torrent it describes, and say so when it can't
+  // be read rather than quietly searching for the path text.
   const startFromTorrentFile = useCallback(
     (file: string) => {
       setNotice(`Reading torrent file: ${truncate(file, 48)}`);
@@ -423,7 +483,7 @@ export function App({
           setNotice(`Couldn't read a torrent from ${truncate(file, 48)}.`);
           return;
         }
-        startDownload({ id: parsed.infoHash, name: parsed.name, magnet: parsed.magnet });
+        startDownload(await keepTorrent(parsed));
       })();
       setView("browser");
     },
@@ -501,11 +561,13 @@ export function App({
     });
   }, [inbox, queue, config, startDownload, startFromTorrentFile]);
 
+  // The splash shows no notice, so one set there (what config.json's indexers
+  // had wrong) keeps until the list is up.
   useEffect(() => {
-    if (!notice) return;
+    if (!notice || view === "splash") return;
     const t = setTimeout(() => setNotice(null), 4000);
     return () => clearTimeout(t);
-  }, [notice]);
+  }, [notice, view]);
 
   const compact = rows < 18;
   const showTopRule = !compact;

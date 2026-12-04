@@ -35,6 +35,11 @@ export interface DownloadInput {
   magnet: string;
   source?: SourceId;
   sizeBytes?: number;
+  // A search row that attaches its .torrent file is added through it: the file
+  // is read first, and id and magnet are replaced by what it says (links.ts).
+  link?: string;
+  // The .torrent this came from marks it private (see QueueItem.private).
+  private?: boolean;
 }
 
 export interface Store {
@@ -71,9 +76,10 @@ export interface Store {
   // Copies the cached .torrent metadata into the item's download folder and
   // reports the outcome through the notice line.
   exportTorrent: (input: { id: string; name: string }) => void;
-  // Fetches the .torrent metadata for a search result (via magnet if not yet
-  // cached) and exports it to the configured download folder.
-  fetchAndExportTorrent: (input: { id: string; name: string; magnet: string }) => void;
+  // Fetches the .torrent metadata for a search result (via its own .torrent
+  // file when the row attaches one, else via magnet if not yet cached) and
+  // exports it to the configured download folder.
+  fetchAndExportTorrent: (input: DownloadInput) => void;
 
   notice: string | null;
   setNotice: (s: string | null) => void;

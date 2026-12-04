@@ -38,4 +38,9 @@ export interface QueueItem {
   addedAt: number;
   // Carried from add() into the history entry on completion (see HistoryItem).
   seedTimeMs?: number;
+  // The torrent is private (BEP 27): announced to its own trackers only, with
+  // no DHT and no peer exchange. Known from its .torrent file when it was added
+  // from one, else from its metadata once that arrives. Carried into history,
+  // so it holds while seeding too.
+  private?: boolean;
 }

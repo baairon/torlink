@@ -14,14 +14,21 @@ import type { TorrentResult } from "../sources/types";
 //   - numFiles and added, but only where the winner has none. A field the
 //     winner never reported is a gap, not a decision.
 //
+//   - a .torrent link (TorrentResult.link). A row that attaches its file is
+//     added through it whichever row wins: the file says whether the torrent
+//     is private, and a magnet does not. The winner's magnet, or the other
+//     row's when it has none, stays for copying.
+//
 // Everything else stays the winner's, including its magnet URI byte for byte.
 function merge(a: TorrentResult, b: TorrentResult): TorrentResult {
   const [win, lost] = b.seeders > a.seeders ? [b, a] : [a, b];
+  const link = win.link ?? lost.link;
   return {
     ...win,
-    magnet: mergeMagnetTrackers(win.magnet, [lost.magnet]),
+    magnet: win.magnet ? mergeMagnetTrackers(win.magnet, [lost.magnet]) : lost.magnet,
     numFiles: win.numFiles ?? lost.numFiles,
     added: win.added ?? lost.added,
+    ...(link !== undefined ? { link } : {}),
   };
 }
 

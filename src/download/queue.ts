@@ -68,6 +68,8 @@ export interface AddInput {
   // Stop seeding this long (ms) after it finishes; 0 = never. Undefined leaves
   // the daemon-wide --seed-time in charge.
   seedTimeMs?: number;
+  // The .torrent this came from marks it private (see QueueItem.private).
+  private?: boolean;
 }
 
 export interface RestoreOptions {
@@ -173,6 +175,10 @@ export class DownloadQueue extends EventEmitter {
     }
     const existing = this.items.get(input.id);
     if (existing && existing.status !== "failed") return;
+    // A torrent that was private the last time it was here still is: a
+    // re-download from history carries only the magnet.
+    const isPrivate =
+      input.private || existing?.private || this.history.find((h) => h.id === input.id)?.private;
     const item: QueueItem = existing
       ? {
           ...existing,
@@ -184,6 +190,7 @@ export class DownloadQueue extends EventEmitter {
           error: undefined,
           speed: 0,
           ...(input.seedTimeMs !== undefined ? { seedTimeMs: input.seedTimeMs } : {}),
+          ...(isPrivate ? { private: true } : {}),
           ...(existing.dir === dir
             ? {}
             : { progress: 0, downloadedBytes: 0, eta: undefined }),
@@ -202,6 +209,7 @@ export class DownloadQueue extends EventEmitter {
           peers: 0,
           addedAt: Date.now(),
           ...(input.seedTimeMs !== undefined ? { seedTimeMs: input.seedTimeMs } : {}),
+          ...(isPrivate ? { private: true } : {}),
         };
     // Respect the concurrent-download cap: start now if a slot is free, else
     // hold the torrent as "queued" until one frees (see promote()).
@@ -234,8 +242,12 @@ export class DownloadQueue extends EventEmitter {
       // (see mergeMagnetTrackers), and a stored .torrent only knows the list it
       // shipped with, so passing them explicitly is what keeps that merge from
       // being undone on resume. webtorrent dedupes announce internally.
-      const announce = [...(trackersOf(item.magnet) ?? []), ...this.trackers];
-      this.engine.add(item.id, source, item.dir, this.engineHandlers(item.id), announce);
+      //
+      // A private torrent gets none of that (BEP 27): it is announced to the
+      // trackers its own file or magnet names and nowhere else, so neither the
+      // trackers merged in from other sources nor the user's own are added.
+      const announce = item.private ? [] : [...(trackersOf(item.magnet) ?? []), ...this.trackers];
+      this.engine.add(item.id, source, item.dir, this.engineHandlers(item.id), announce, item.private);
     } catch (e) {
       // engine.add routes webtorrent's own synchronous failures through
       // onError, so the only throw that reaches here is the client failing to
@@ -288,6 +300,11 @@ export class DownloadQueue extends EventEmitter {
         if (meta.torrentFile) void saveTorrentMeta(id, meta.torrentFile);
         const it = this.items.get(id);
         if (!it) return; // the rest only matters while still downloading
+        // A magnet says nothing about being private; its metadata does. This
+        // start is already on the DHT and stays there. From the next one on it
+        // is off the DHT and peer exchange and gets none of the user's
+        // trackers; the ones it was first announced to are in its file.
+        if (meta.private) it.private = true;
         if (meta.name) it.name = meta.name;
         if (meta.total) it.totalBytes = meta.total;
         it.files = meta.files;
@@ -500,7 +517,7 @@ export class DownloadQueue extends EventEmitter {
   // touching the network. The torrent handle is destroyed as soon as metadata
   // arrives — no file content is downloaded.
   fetchAndExportTorrent(
-    input: { id: string; name: string; magnet: string },
+    input: { id: string; name: string; magnet: string; private?: boolean },
     exportDir: string,
   ): Promise<string | null> {
     // Fast path: cached from a previous download.
@@ -540,7 +557,7 @@ export class DownloadQueue extends EventEmitter {
           this.engine.remove(tempKey);
           resolve(null);
         },
-      });
+      }, undefined, input.private);
     });
   }
 
@@ -663,7 +680,9 @@ export class DownloadQueue extends EventEmitter {
     // file immediately, no swarm needed); fall back to the magnet otherwise.
     const source = (): string => (torrentMetaExists(h.id) ? torrentMetaPath(h.id) : h.magnet);
     try {
-      this.engine.add(h.id, source, h.dir, this.engineHandlers(h.id), this.trackers);
+      // The user's trackers stay off a private torrent, as in startEngine.
+      const announce = h.private ? [] : this.trackers;
+      this.engine.add(h.id, source, h.dir, this.engineHandlers(h.id), announce, h.private);
     } catch {
       // Same narrow case as startEngine: only a client that won't construct
       // lands here. Leave the seed paused so it stays visible and resumable.
@@ -817,6 +836,7 @@ export class DownloadQueue extends EventEmitter {
       dir: it.dir,
       completedAt: Date.now(),
       ...(it.seedTimeMs !== undefined ? { seedTimeMs: it.seedTimeMs } : {}),
+      ...(it.private ? { private: true } : {}),
     };
     this.history = [rec, ...this.history.filter((h) => h.id !== it.id)].slice(0, HISTORY_MAX);
     void saveHistory(this.history).catch(() => {});

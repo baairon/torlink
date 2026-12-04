@@ -31,6 +31,8 @@ declare module "webtorrent" {
     path: string;
     files: TorrentFile[];
     wires: Wire[];
+    // BEP 27: true once the metadata, or the option below, says so.
+    private?: boolean;
     pause(): void;
     resume(): void;
     addPeer(peer: string): boolean;
@@ -40,6 +42,8 @@ declare module "webtorrent" {
   interface TorrentOptions {
     path?: string;
     announce?: string[];
+    // Overrides the torrent's own flag: no DHT and no peer exchange for it.
+    private?: boolean;
   }
 
   interface WebTorrentOptions {

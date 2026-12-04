@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { SOURCES } from "../../sources/registry";
+import { parseIndexers } from "../../config/indexers";
+import { setCustomSources, SOURCES } from "../../sources/registry";
 import { StoreContext, type Store } from "../store";
 import {
   KEY,
@@ -320,5 +321,115 @@ describe("Results multi-select", () => {
     u.press("D");
     await vi.waitFor(() => expect(requestDownloadTo).toHaveBeenCalledTimes(1));
     expect(requestDownloadTo.mock.calls[0]![0].map((r: { id: string }) => r.id)).toEqual(["a1"]);
+  });
+});
+
+describe("Results with an indexer the user added", () => {
+  const rows = [
+    t("a1", "row from a built-in source"),
+    { ...t("b2", "row from my own indexer"), source: "custom:mine" },
+  ];
+
+  afterEach(() => setCustomSources([]));
+
+  it("shows its rows under the tabs it lists, tagged with its name", async () => {
+    setCustomSources(
+      parseIndexers([
+        { name: "Mine", url: "https://feeds.example/?q={query}", categories: ["movies"] },
+      ]).sources,
+    );
+
+    const movies = await mount(rows, { section: "movies" });
+    expect(lines(movies).find((l) => l.includes("row from my own indexer"))).toMatch(/MINE\s*│?$/);
+    movies.unmount();
+
+    searchState.current = settled(rows);
+    ui = renderUI(
+      <StoreContext.Provider value={makeTestStore({ query: "linux iso", section: "anime" })}>
+        <Results />
+      </StoreContext.Provider>,
+    );
+    const anime = ui;
+    await vi.waitFor(() => expect(anime.frame()).toContain("No anime results yet"));
+    expect(anime.frame()).not.toContain("row from my own indexer");
+  });
+});
+
+describe("Results with a row added through its .torrent file", () => {
+  const LINK = "https://index.example/dl/1?key=s3cret";
+  const rows: TorrentResult[] = [
+    { ...t("link:0123456789abcdef", "row that only attaches its torrent"), magnet: "", link: LINK },
+    t("b2", "row with a magnet"),
+  ];
+
+  it("d and D hand the row over with its link, and a magnet row without one", async () => {
+    const startDownload = vi.fn();
+    const requestDownloadTo = vi.fn();
+    const u = await mount(rows, { startDownload, requestDownloadTo });
+    u.press("d");
+    await vi.waitFor(() => expect(startDownload).toHaveBeenCalledTimes(1));
+    expect(startDownload.mock.calls[0]![0]).toMatchObject({
+      id: "link:0123456789abcdef",
+      magnet: "",
+      link: LINK,
+    });
+    u.press("D");
+    await vi.waitFor(() => expect(requestDownloadTo).toHaveBeenCalledTimes(1));
+    expect(requestDownloadTo.mock.calls[0]![0][0].link).toBe(LINK);
+
+    u.press("j");
+    await vi.waitFor(() =>
+      expect(lines(u).find((l) => l.includes("row with a magnet"))).toContain("❯"),
+    );
+    u.press("d");
+    await vi.waitFor(() => expect(startDownload).toHaveBeenCalledTimes(2));
+    expect(startDownload.mock.calls[1]![0]).not.toHaveProperty("link");
+  });
+
+  it("never shows the link or its stand-in key, and exports through the link", async () => {
+    const fetchAndExportTorrent = vi.fn();
+    const copyMagnet = vi.fn();
+    const u = await mount(rows, { fetchAndExportTorrent, copyMagnet });
+    expect(u.frame()).not.toContain("link:");
+    u.press(KEY.enter);
+    await vi.waitFor(() => expect(u.frame()).toContain("known once added"));
+    expect(u.frame()).toContain("none, added through its torrent file");
+    expect(u.frame()).not.toMatch(/s3cret|index\.example|link:0123/);
+
+    u.press("e");
+    await vi.waitFor(() => expect(fetchAndExportTorrent).toHaveBeenCalledTimes(1));
+    expect(fetchAndExportTorrent.mock.calls[0]![0]).toMatchObject({ link: LINK, magnet: "" });
+    // Nothing to copy: the app says so instead of handing out the address.
+    u.press("y");
+    await vi.waitFor(() => expect(copyMagnet).toHaveBeenCalledTimes(1));
+    expect(copyMagnet.mock.calls[0]![0]).toEqual({
+      name: "row that only attaches its torrent",
+      magnet: "",
+    });
+  });
+
+  it("shows the info hash a feed gave, even when the row is added through its file", async () => {
+    const hash = "c".repeat(40);
+    const u = await mount([{ ...t(hash, "row with a hash and a torrent"), magnet: "", link: LINK }]);
+    u.press(KEY.enter);
+    await vi.waitFor(() => expect(u.frame()).toContain(hash));
+    expect(u.frame()).toContain("none, added through its torrent file");
+  });
+
+  it("shows and copies a magnet another source lent the row, and still adds it through its file", async () => {
+    const startDownload = vi.fn();
+    const copyMagnet = vi.fn();
+    const lent = t("d".repeat(40), "row with a file and a borrowed magnet");
+    const u = await mount([{ ...lent, link: LINK }], { startDownload, copyMagnet });
+    u.press("d");
+    await vi.waitFor(() => expect(startDownload).toHaveBeenCalledTimes(1));
+    expect(startDownload.mock.calls[0]![0]).toMatchObject({ link: LINK, magnet: lent.magnet });
+    u.press("y");
+    await vi.waitFor(() => expect(copyMagnet).toHaveBeenCalledTimes(1));
+    expect(copyMagnet.mock.calls[0]![0].magnet).toBe(lent.magnet);
+    u.press(KEY.enter);
+    await vi.waitFor(() => expect(u.frame()).toContain("Magnet"));
+    expect(u.frame()).not.toContain("none, added through its torrent file");
+    expect(u.frame()).not.toMatch(/s3cret|index\.example/);
   });
 });

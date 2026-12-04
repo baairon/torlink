@@ -39,6 +39,17 @@ describe("filterResults", () => {
     expect(filterResults(list, true).map((x) => x.infoHash)).toEqual(["a", "c", "d"]);
   });
 
+  it("lets a row say for itself whether it carried swarm counts", () => {
+    const list = [
+      // A feed row with no counts: unknown, so it stays.
+      r({ infoHash: "a", seeders: 0, source: "custom:mine" }),
+      // A feed row that reported zero seeders: dead, so it goes.
+      r({ infoHash: "b", seeders: 0, source: "custom:mine", healthKnown: true }),
+      r({ infoHash: "c", seeders: 2, source: "custom:mine", healthKnown: true }),
+    ];
+    expect(filterResults(list, true).map((x) => x.infoHash)).toEqual(["a", "c"]);
+  });
+
   it("does not mutate the input array", () => {
     const list = [r({ infoHash: "a", seeders: 0 }), r({ infoHash: "b", seeders: 2 })];
     const before = list.map((x) => x.infoHash);

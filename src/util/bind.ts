@@ -91,6 +91,42 @@ export function clearBindAddress(): void {
   current = undefined;
 }
 
+// Destinations on this machine that the user listed themselves: an indexer of
+// their own, running here. Binding a connection to one is exactly what breaks
+// it, because a socket bound to the interface's address cannot reach loopback
+// (EADDRNOTAVAIL on Windows), and nothing sent there leaves the machine. So
+// while the interface is up these are left unbound, by exact host and port.
+// While it is down a new connection to one fails closed with everything else.
+const local = new Set<string>();
+
+const LOCALHOST = /^(https?:\/\/(?:[^/?#@]*@)?)localhost(?=[:/?#]|$)/i;
+const named = (url: string): string =>
+  url.replace(LOCALHOST, (_, head: string) => `${head}127.0.0.1`);
+
+// Only a loopback address is taken: one written out, or "localhost", which is
+// listed as 127.0.0.1. Any other name would leave it to the resolver to say
+// where the unbound connection goes.
+export function allowLocal(url: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(named(url));
+  } catch {
+    return false;
+  }
+  const host = parsed.hostname.replace(/^\[|\]$/g, "");
+  if (host !== "::1" && !(net.isIPv4(host) && host.startsWith("127."))) return false;
+  local.add(`${host}:${parsed.port || (parsed.protocol === "https:" ? "443" : "80")}`);
+  return true;
+}
+
+// "localhost" is this machine by name. While an interface is bound a request
+// to it goes to the loopback address itself, the one allowLocal listed, so no
+// resolver decides where an unbound connection ends up. With nothing bound the
+// address is left as the user wrote it.
+export function localhostAsAddress(url: string): string {
+  return current === undefined ? url : named(url);
+}
+
 type AnyFn = (this: unknown, ...args: unknown[]) => unknown;
 
 interface Originals {
@@ -110,8 +146,11 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 // over), a plain options object, or (port[, host][, cb]). Paths are pipes.
 // undici passes localAddress: null, so "none given" is a loose null check.
 function withLocalAddress(args: unknown[], address: string): unknown[] {
+  // See `local`: only while the interface is up, so `current` is its address.
+  const allowed = (opts: Record<string, unknown>): boolean =>
+    current != null && local.has(`${String(opts.host)}:${String(opts.port)}`);
   const bound = (opts: Record<string, unknown>): Record<string, unknown> =>
-    opts.port !== undefined && opts.path === undefined && opts.localAddress == null
+    opts.port !== undefined && opts.path === undefined && opts.localAddress == null && !allowed(opts)
       ? { ...opts, localAddress: address, family: opts.family || 4 }
       : opts;
   const first = args[0];
@@ -225,4 +264,5 @@ export function uninstallBindShim(): void {
   }
   originals = null;
   current = undefined;
+  local.clear();
 }

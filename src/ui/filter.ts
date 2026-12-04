@@ -11,7 +11,10 @@ export function filterResults(
   if (hideDead) {
     // Sources without swarm data report seeders: 0 for everything (unknown, not
     // dead), so the filter only judges rows whose source actually reports health.
-    filtered = filtered.filter((r) => r.seeders > 0 || !getSource(r.source).reportsHealth);
+    // A row that says for itself whether it carried counts is taken at its word.
+    filtered = filtered.filter(
+      (r) => r.seeders > 0 || !(r.healthKnown ?? getSource(r.source).reportsHealth),
+    );
   }
 
   const text = textFilter.trim().toLowerCase();
