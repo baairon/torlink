@@ -1,7 +1,7 @@
 import { Box, Text } from "ink";
 import { COL_GAP, FRAME, KEY_W, pickLayout } from "../helpLayout";
 import { HELP_GROUPS } from "../keymap";
-import { useStore } from "../store";
+import { useSquareCorners, useStore } from "../store";
 import { COLOR, ICON, RULE, lerpHex } from "../theme";
 
 const CARD_BORDER = lerpHex(COLOR.accent, RULE, 0.55);
@@ -10,6 +10,7 @@ const FOOT_FULL = "Your downloaded files always stay on disk.";
 
 export function HelpOverlay() {
   const { cols, rows } = useStore();
+  const square = useSquareCorners();
   const m = pickLayout(cols);
   const width = Math.min(m.width, cols - 2);
   // Condense when the full card (gridH + 9 rows, under 3 rows of app chrome)
@@ -21,7 +22,7 @@ export function HelpOverlay() {
       flexDirection="column"
       alignSelf="flex-start"
       width={width}
-      borderStyle="round"
+      borderStyle={square ? "single" : "round"}
       borderColor={CARD_BORDER}
       paddingX={1}
       paddingY={short ? 0 : 1}

@@ -5,6 +5,9 @@ import { serializeWrites, writeJsonAtomic } from "../util/atomic";
 export interface Config {
   downloadDir: string;
   trackers: string[];
+  // Written by hand: "square" draws every box with square corners, for anyone
+  // whose other terminal apps do. Left out, the corners stay round.
+  corners?: "square";
 }
 
 export const defaultConfig: Config = {
@@ -30,6 +33,10 @@ export async function loadConfig(): Promise<Config> {
         ? parsed.trackers.filter((t): t is string => typeof t === "string" && t.length > 0)
         : [],
     };
+    const corners: unknown = parsed.corners;
+    if (typeof corners === "string" && corners.trim().toLowerCase() === "square") {
+      cfg.corners = "square";
+    }
     return cfg;
   } catch {
     return { ...defaultConfig, trackers: [] };

@@ -125,7 +125,37 @@ describe("applyIndexers", () => {
   });
 });
 
+describe("loadConfig", () => {
+  it("reads square corners, however the word is cased or spaced", async () => {
+    for (const written of ["square", "Square", " SQUARE "]) {
+      await writeConfig({ corners: written });
+      expect((await loadConfig()).corners).toBe("square");
+    }
+  });
+
+  it("keeps the round corners for anything else", async () => {
+    expect((await loadConfig()).corners).toBeUndefined();
+    for (const written of ["round", "squared", "", 1, true, null, ["square"]]) {
+      await writeConfig({ corners: written });
+      expect((await loadConfig()).corners).toBeUndefined();
+    }
+  });
+});
+
 describe("saveConfig", () => {
+  it("keeps the hand-written corners when the app saves its own settings", async () => {
+    await writeConfig({ downloadDir: "/old", trackers: [], corners: "square" });
+
+    const config = await loadConfig();
+    await saveConfig({ ...config, downloadDir: "/new" });
+
+    expect(JSON.parse(await fs.readFile(configFile, "utf8"))).toEqual({
+      downloadDir: "/new",
+      trackers: [],
+      corners: "square",
+    });
+  });
+
   it("keeps the hand-written indexers when the app saves its own settings", async () => {
     const indexers = [{ name: "mine", url: URL_OK, categories: ["anime"] }];
     await writeConfig({ downloadDir: "/old", trackers: [], indexers });

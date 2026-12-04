@@ -101,6 +101,12 @@ export function useStore(): Store {
   return s;
 }
 
+// Whether config.json asks for square box corners. Read by the two components
+// that draw a box. One rendered outside a store keeps the round ones.
+export function useSquareCorners(): boolean {
+  return useContext(StoreContext)?.config.corners === "square";
+}
+
 export function useQueueItems(queue: DownloadQueue): QueueItem[] {
   const [items, setItems] = useState<QueueItem[]>(() => queue.getItems());
   useEffect(() => {

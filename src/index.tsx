@@ -1,6 +1,7 @@
 import path from "node:path";
 import { render } from "ink";
-import { parseCliArgs, HELP_TEXT } from "./cli/args";
+import { parseCliArgs } from "./cli/args";
+import { HELP_TEXT, helpText } from "./cli/help";
 import { claim, type Handoff } from "./cli/handoff";
 import { resolveTorrentPath } from "./sources/torrentPath";
 import { applyIndexers } from "./config/indexers";
@@ -15,7 +16,7 @@ import { App } from "./ui/App";
 const cmd = parseCliArgs(process.argv.slice(2));
 
 if (cmd.kind === "help") {
-  console.log(HELP_TEXT);
+  console.log(helpText(cmd.topic));
   process.exit(0);
 }
 

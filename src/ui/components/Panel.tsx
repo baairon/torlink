@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Box, Text } from "ink";
+import { useSquareCorners } from "../store";
 import { COLOR, RULE } from "../theme";
 
 interface PanelProps {
@@ -17,22 +18,25 @@ export function Panel({ title, width, focused, count, height, children }: PanelP
   const cap = title.charAt(0).toUpperCase() + title.slice(1);
   const label = count ? `${cap} ${count}` : cap;
   const fill = Math.max(0, w - 5 - label.length);
+  // The top edge is drawn by hand to carry the title, so its two corners
+  // follow the same choice as the border Ink draws below it.
+  const square = useSquareCorners();
 
   return (
     <Box flexDirection="column" width={w}>
       <Box>
-        <Text color={color}>{"╭─ "}</Text>
+        <Text color={color}>{square ? "┌─ " : "╭─ "}</Text>
         <Text bold color={color}>
           {label}
         </Text>
-        <Text color={color}>{` ${"─".repeat(fill)}╮`}</Text>
+        <Text color={color}>{` ${"─".repeat(fill)}${square ? "┐" : "╮"}`}</Text>
       </Box>
       <Box
         width={w}
         height={height}
         flexGrow={height ? 0 : 1}
         flexDirection="column"
-        borderStyle="round"
+        borderStyle={square ? "single" : "round"}
         borderTop={false}
         borderColor={color}
         paddingX={1}
