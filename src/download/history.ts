@@ -20,6 +20,9 @@ export interface HistoryItem {
   seedTimeMs?: number;
   // See QueueItem.private.
   private?: boolean;
+  // When each file was last modified, as of the last check that found the
+  // torrent whole. A start that finds them unchanged skips that check.
+  mtimes?: number[];
 }
 
 const write = serializeWrites();

@@ -8,7 +8,7 @@ import type { QueueItem } from "./types";
 // these tests cover the queue's own bookkeeping. Kept out of queue.test.ts,
 // whose tests prove they never reach the engine by construction.
 // Every engine.add, as the queue made it: (id, source, dir, handlers, announce,
-// isPrivate).
+// isPrivate), and for a seed the times its files had when last verified.
 const engineAdds = vi.hoisted(() => [] as unknown[][]);
 // Every id the queue had the engine drop.
 const engineRemoves = vi.hoisted(() => [] as string[]);
@@ -225,6 +225,55 @@ describe("DownloadQueue private torrents", () => {
     q.stopSeeding("s");
     q.startSeeding(done);
     expect(told("s")).toEqual({ announce: [MINE], private: undefined });
+    q.suspend();
+  });
+});
+
+describe("DownloadQueue and a seed's file times", () => {
+  // The engine.add the queue last made for a torrent.
+  const last = (id: string): unknown[] => engineAdds.findLast((c) => c[0] === id)!;
+  const times = (id: string): unknown => last(id)[6];
+  const handlers = (id: string): AddHandlers => last(id)[3] as AddHandlers;
+
+  beforeEach(() => {
+    engineAdds.length = 0;
+  });
+
+  it("keeps them once a torrent is verified, and starts it as a seed with them", () => {
+    const q = new DownloadQueue({ playlist: false });
+    q.add(input, "/downloads/a");
+    // A download is no seed: whatever it has on disk is checked in full.
+    expect(times("t1")).toBeUndefined();
+    handlers("t1").onDone?.();
+    handlers("t1").onVerified?.([100, 200]);
+    const done = q.getHistory()[0]!;
+    expect(done.mtimes).toEqual([100, 200]);
+
+    q.stopSeeding("t1");
+    q.startSeeding(done);
+    expect(times("t1")).toEqual([100, 200]);
+    // A later check found a file changed: the new times replace the old.
+    handlers("t1").onVerified?.([100, 300]);
+    expect(q.getHistory()[0]!.mtimes).toEqual([100, 300]);
+    q.suspend();
+  });
+
+  it("starts a seed it has none for as a seed all the same, and a re-download without the old ones", () => {
+    const q = new DownloadQueue({ playlist: false });
+    q.restoreHistory([
+      { id: "t1", name: "Some Torrent", sizeBytes: 100, magnet: input.magnet, dir: "/downloads/a", completedAt: 1 },
+    ]);
+    q.startSeeding(q.getHistory()[0]!);
+    expect(times("t1")).toEqual([]);
+    handlers("t1").onVerified?.([100]);
+    expect(q.getHistory()[0]!.mtimes).toEqual([100]);
+
+    // The same torrent fetched again is new files: nothing is known of them.
+    q.stopSeeding("t1");
+    q.add(input, "/downloads/b");
+    handlers("t1").onDone?.();
+    expect(q.getHistory()[0]).toMatchObject({ id: "t1", dir: "/downloads/b" });
+    expect(q.getHistory()[0]).not.toHaveProperty("mtimes");
     q.suspend();
   });
 });

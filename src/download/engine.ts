@@ -44,6 +44,9 @@ export interface AddHandlers {
   // the torrent is ready to trade. On a large seed that check runs for minutes.
   onReady?: () => void;
   onDone?: () => void;
+  // The torrent is whole, and this is when each of its files was last modified
+  // (fileTimes). Handed back on a later add, the times spare it the check.
+  onVerified?: (times: number[]) => void;
   onError?: (message: string) => void;
   // Private torrents only: what a tracker said when it turned an announce
   // down, cleaned for a row (trackerReason), or null once one is accepted.
@@ -78,6 +81,10 @@ interface Registration {
   handlers: AddHandlers;
   announce?: string[];
   private?: boolean;
+  // Set for a torrent that is whole on disk, as far as anyone knows: a seed
+  // from its add, a download from its finish. Holds when its files were last
+  // modified as of the last check it passed; empty when that is not known.
+  whole?: number[];
 }
 
 // How long a torn-down client gets to release its sockets before the next one
@@ -85,8 +92,8 @@ interface Registration {
 const TEARDOWN_WAIT_MS = 3000;
 
 // How long an interface has to stay up after a drop before everything is
-// re-attached. Re-attaching re-verifies every seed on disk, so a link that
-// bounces for a few seconds must not re-hash a seedbox each time.
+// re-attached. Re-attaching checks every seed whose files changed against the
+// disk, so a link that bounces for a few seconds must not re-hash them each time.
 export const RESUME_SETTLE_MS = 3000;
 
 export function message(e: unknown): string {
@@ -127,6 +134,27 @@ export function muteRepeatCompleted(torrent: Torrent): void {
   try {
     if (!torrent.received && torrent.discovery) torrent.discovery.complete = () => {};
   } catch {}
+}
+
+// Modified times can stand in for a check only when every file has one:
+// webtorrent reads a missing file's time as undefined, and would take a gap in
+// the list for that file's match.
+const allTimes = (times: unknown): times is number[] =>
+  Array.isArray(times) && times.length > 0 && Array.from(times).every(Number.isFinite);
+
+// When each of a torrent's files was last modified, in webtorrent's own order
+// and by its own reckoning, since webtorrent is what compares them on the next
+// start (its fileModtimes option). Null unless every file is there.
+export function fileTimes(torrent: Torrent): Promise<number[] | null> {
+  return new Promise((resolve) => {
+    try {
+      torrent.getFileModtimes((err, times) =>
+        resolve(!err && times.length === torrent.files.length && allTimes(times) ? times : null),
+      );
+    } catch {
+      resolve(null);
+    }
+  });
 }
 
 // Warnings webtorrent raises that no tracker had a part in.
@@ -171,6 +199,12 @@ export class TorrentEngine {
   // bound interface is down nothing is attached; when it is back, all of this
   // is, with the handlers it was added with.
   private registry = new Map<string, Registration>();
+  // A seed is checked against the disk as it attaches, and that hashing runs
+  // on this thread, the window's own. So one seed is checked at a time:
+  // `checking` has the turn and `waiting` holds the rest in order, which keeps
+  // a key press a couple of pieces away however many seeds start together.
+  private waiting: string[] = [];
+  private checking: string | null = null;
   private net: NetworkOptions;
   private readonly onNetwork: ((status: NetworkStatus) => void) | undefined;
   private readonly interfaces: (() => InterfaceTable) | undefined;
@@ -271,6 +305,7 @@ export class TorrentEngine {
     this.client = null;
     for (const t of this.torrents.values()) this.drop(t);
     this.torrents.clear();
+    this.noTurns();
     if (!client) return;
     this.pendingTeardowns++;
     const released = new Promise<void>((resolve) => {
@@ -314,6 +349,26 @@ export class TorrentEngine {
     this.wasDown = false;
     this.lastError = null;
     for (const [id, reg] of this.registry) this.attach(id, reg);
+  }
+
+  // Nothing is attached, so nothing is being checked; the seeds queue up
+  // afresh when they are attached again.
+  private noTurns(): void {
+    this.waiting = [];
+    this.checking = null;
+  }
+
+  // The seed whose turn it was is through its check, or gone: the next one
+  // waiting starts.
+  private checked(id: string): void {
+    if (this.checking !== id) return;
+    this.checking = null;
+    while (this.checking === null) {
+      const next = this.waiting.shift();
+      if (next === undefined) return;
+      const reg = this.registry.get(next);
+      if (reg) this.attach(next, reg);
+    }
   }
 
   private ensureClient(): WebTorrent {
@@ -381,6 +436,7 @@ export class TorrentEngine {
         if (client.destroyed) {
           this.client = null;
           this.torrents.clear();
+          this.noTurns();
         }
         this.report();
       });
@@ -399,7 +455,10 @@ export class TorrentEngine {
   // the source URI; webtorrent dedupes internally. `isPrivate` tells webtorrent
   // the torrent is private before it has read a byte of metadata, so a start
   // from a magnet keeps off the DHT and peer exchange the same as a start from
-  // the .torrent does.
+  // the .torrent does. `whole` marks a seed, files that were whole on disk when
+  // it last ran: the list is when each was last modified as of the last check
+  // it passed (onVerified), empty when that is not known. While they still
+  // hold, webtorrent takes the files as they are instead of hashing them all.
   //
   // While the bound interface is down, or a rebuild is in flight, this only
   // records the torrent; it is attached when the client is back.
@@ -410,6 +469,7 @@ export class TorrentEngine {
     handlers: AddHandlers,
     announce?: string[],
     isPrivate?: boolean,
+    whole?: number[],
   ): void {
     const reg: Registration = {
       source,
@@ -417,6 +477,7 @@ export class TorrentEngine {
       handlers,
       ...(announce && announce.length > 0 ? { announce } : {}),
       ...(isPrivate ? { private: true } : {}),
+      ...(whole ? { whole: allTimes(whole) ? whole : [] } : {}),
     };
     this.registry.set(id, reg);
     if (!this.online || this.rebuilding) return;
@@ -441,6 +502,11 @@ export class TorrentEngine {
   }
 
   private attach(id: string, reg: Registration): void {
+    // A seed waits for its turn to be checked (see `checking`).
+    if (reg.whole && this.checking !== null && this.checking !== id) {
+      if (!this.waiting.includes(id)) this.waiting.push(id);
+      return;
+    }
     const existing = this.torrents.get(id);
     if (existing) {
       this.torrents.delete(id);
@@ -448,23 +514,31 @@ export class TorrentEngine {
     }
 
     let torrent: Torrent;
+    let source: string;
     try {
       // From a rebuild this runs on the guard's timer, so a client that will
       // not construct is an error on this torrent, never an uncaught exception.
       const client = this.ensureClient();
-      const source = typeof reg.source === "function" ? reg.source() : reg.source;
+      source = typeof reg.source === "function" ? reg.source() : reg.source;
       const opts = {
         path: reg.dir,
         ...(reg.announce ? { announce: reg.announce } : {}),
         ...(reg.private ? { private: true } : {}),
+        ...(reg.whole?.length ? { fileModtimes: reg.whole } : {}),
       };
       torrent = client.add(source, opts);
     } catch (e) {
       this.registry.delete(id);
       reg.handlers.onError?.(message(e));
+      this.checked(id);
       return;
     }
     this.torrents.set(id, torrent);
+    // Only a start from the stored .torrent holds the turn. From a magnet
+    // there is nothing to check until the swarm sends the metadata, which may
+    // be never, and every seed behind it would wait as long.
+    if (reg.whole && !/^magnet:/i.test(source)) this.checking = id;
+    else this.checked(id);
 
     const handlers = reg.handlers;
     torrent.on("metadata", () => {
@@ -478,19 +552,30 @@ export class TorrentEngine {
     });
     torrent.on("ready", () => {
       handlers.onReady?.();
+      if (this.torrents.get(id) === torrent) this.checked(id);
     });
     torrent.on("done", () => {
       muteRepeatCompleted(torrent);
       // A finished torrent is a complete, verified torrent: keep it alive so it
       // can seed. The queue owns its lifetime from here (remove/destroy).
       handlers.onDone?.();
+      // And a seed to this engine from here on, whatever it was added as.
+      reg.whole ??= [];
+      void fileTimes(torrent).then((times) => {
+        if (!times || this.registry.get(id) !== reg) return;
+        reg.whole = times;
+        handlers.onVerified?.(times);
+      });
     });
     torrent.on("error", (err: unknown) => {
       handlers.onError?.(message(err));
       // The queue marks it failed or missing and re-adds on retry; a reconnect
       // must not quietly bring it back.
       if (this.registry.get(id) === reg) this.registry.delete(id);
-      if (this.torrents.get(id) === torrent) this.torrents.delete(id);
+      if (this.torrents.get(id) === torrent) {
+        this.torrents.delete(id);
+        this.checked(id);
+      }
       this.drop(torrent);
     });
     // The tracker is a private torrent's only way to peers, so a refusal is
@@ -600,6 +685,8 @@ export class TorrentEngine {
     const t = this.torrents.get(id);
     this.torrents.delete(id);
     if (t) this.drop(t);
+    this.waiting = this.waiting.filter((waiting) => waiting !== id);
+    this.checked(id);
   }
 
   destroy(): void {
@@ -616,6 +703,7 @@ export class TorrentEngine {
     }
     this.registry.clear();
     this.torrents.clear();
+    this.noTurns();
     // Never block shutdown on webtorrent's async teardown: hand off the client
     // destroy to a later tick and let the OS reclaim sockets if we exit first.
     const client = this.client;

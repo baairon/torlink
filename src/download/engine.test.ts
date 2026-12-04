@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import type { InterfaceTable } from "../util/bind";
+import type { AddHandlers } from "./engine";
 import { uninstallBindShim } from "../util/bind";
 
 const constructorCalls: Record<string, unknown>[] = [];
@@ -604,5 +605,108 @@ describe("TorrentEngine and a torrent's tracker", () => {
     const wait = stopsInFlight();
     expect(wait).not.toBeNull();
     await wait;
+  });
+});
+
+describe("TorrentEngine seed checks", () => {
+  type Engine = import("./engine").TorrentEngine;
+  const file = (id: string): string => `/meta/${id}.torrent`;
+  // A seed, started from its stored .torrent as the queue starts one.
+  const seed = (engine: Engine, id: string, times: number[] = [], handlers: AddHandlers = {}): void =>
+    engine.add(id, file(id), "/downloads", handlers, undefined, undefined, times);
+
+  it("checks one seed at a time, passing the turn on at a ready, an error and a remove", async () => {
+    const { TorrentEngine } = await import("./engine");
+    const engine = new TorrentEngine();
+    for (const id of ["a", "b", "c", "d"]) seed(engine, id);
+    const client = clients[0]!;
+    expect(client.added).toEqual([file("a")]);
+    expect(engine.stats("b")).toBeNull();
+
+    client.torrents[0]!.emit("ready");
+    expect(client.added).toEqual([file("a"), file("b")]);
+    // One that leaves while waiting gives up its place.
+    engine.remove("c");
+    client.torrents[1]!.emit("error", new Error("unreadable"));
+    expect(client.added).toEqual([file("a"), file("b"), file("d")]);
+    engine.remove("d");
+    seed(engine, "e");
+    expect(client.added.at(-1)).toBe(file("e"));
+    engine.destroy();
+  });
+
+  it("keeps no download waiting, and no seed behind one that has only its magnet", async () => {
+    const { TorrentEngine } = await import("./engine");
+    const engine = new TorrentEngine();
+    seed(engine, "a");
+    engine.add("download", file("download"), "/downloads", {});
+    // Nothing of it is checked before the swarm sends its metadata, which may
+    // be never: it takes its place in line, and the turn goes straight past it.
+    engine.add("bare", MAGNET, "/downloads", {}, undefined, undefined, []);
+    seed(engine, "b");
+    expect(clients[0]!.added).toEqual([file("a"), file("download")]);
+    clients[0]!.torrents[0]!.emit("ready");
+    expect(clients[0]!.added).toEqual([file("a"), file("download"), MAGNET, file("b")]);
+    engine.destroy();
+  });
+
+  it("lines the seeds up again on a rebuilt client", async () => {
+    vi.useFakeTimers();
+    const { TorrentEngine } = await import("./engine");
+    const engine = new TorrentEngine();
+    seed(engine, "a");
+    seed(engine, "b");
+    expect(engine.reconfigure({ peerPort: 51414 }).ok).toBe(true);
+    await flush();
+    expect(clients[1]!.added).toEqual([file("a")]);
+    clients[1]!.torrents[0]!.emit("ready");
+    expect(clients[1]!.added).toEqual([file("a"), file("b")]);
+    engine.destroy();
+  });
+
+  it("hands webtorrent a seed's file times only when it has one for every file", async () => {
+    const { TorrentEngine } = await import("./engine");
+    const engine = new TorrentEngine();
+    seed(engine, "known", [100, 200]);
+    engine.remove("known");
+    seed(engine, "unknown");
+    engine.remove("unknown");
+    seed(engine, "gap", [100, Number.NaN]);
+    expect(clients[0]!.addedOpts).toEqual([
+      { path: "/downloads", fileModtimes: [100, 200] },
+      { path: "/downloads" },
+      { path: "/downloads" },
+    ]);
+    engine.destroy();
+  });
+
+  it("reads a finished torrent's file times, reports them, and starts it with them from then on", async () => {
+    vi.useFakeTimers();
+    const { TorrentEngine } = await import("./engine");
+    const engine = new TorrentEngine();
+    const whole = vi.fn();
+    const short = vi.fn();
+    engine.add("whole", file("whole"), "/downloads", { onVerified: whole });
+    engine.add("short", file("short"), "/downloads", { onVerified: short });
+    const [first, second] = clients[0]!.torrents;
+    const disk = (times: (number | undefined)[]): Record<string, unknown> => ({
+      files: times.map(() => ({})),
+      getFileModtimes: (cb: (err: null, times: (number | undefined)[]) => void) => cb(null, times),
+    });
+    Object.assign(first!, disk([100, 200]));
+    // A file went missing between the finish and the look.
+    Object.assign(second!, disk([100, undefined]));
+    first!.emit("done");
+    second!.emit("done");
+    await flush();
+    expect(whole).toHaveBeenCalledWith([100, 200]);
+    expect(short).not.toHaveBeenCalled();
+
+    // Both are seeds now: checked in turn, the first with its times.
+    expect(engine.reconfigure({ peerPort: 51414 }).ok).toBe(true);
+    await flush();
+    expect(clients[1]!.added).toEqual([file("whole")]);
+    expect(clients[1]!.addedOpts[0]).toEqual({ path: "/downloads", fileModtimes: [100, 200] });
+    engine.destroy();
   });
 });

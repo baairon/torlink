@@ -47,6 +47,9 @@ declare module "webtorrent" {
     pause(): void;
     resume(): void;
     addPeer(peer: string): boolean;
+    // When each file was last modified, in `files` order; a missing file's
+    // entry is undefined.
+    getFileModtimes(cb: (err: Error | null, times: (number | undefined)[]) => void): void;
     destroy(cb?: (err?: Error) => void): void;
   }
 
@@ -55,6 +58,9 @@ declare module "webtorrent" {
     announce?: string[];
     // Overrides the torrent's own flag: no DHT and no peer exchange for it.
     private?: boolean;
+    // What getFileModtimes gave when the torrent was last whole. While every
+    // file still matches, the data on disk is taken as it is, not hashed.
+    fileModtimes?: number[];
   }
 
   interface WebTorrentOptions {

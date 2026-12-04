@@ -329,6 +329,15 @@ export class DownloadQueue extends EventEmitter {
           this.seedStartedAt.delete(id);
         }
       },
+      onVerified: (times) => {
+        // Kept with its history entry and handed back on its next start as a
+        // seed (attachSeed), which skips the check while the times still hold.
+        const h = this.history.find((entry) => entry.id === id);
+        const kept = h?.mtimes;
+        if (!h || (kept?.length === times.length && times.every((t, i) => t === kept[i]))) return;
+        h.mtimes = times;
+        void saveHistory(this.history).catch(() => {});
+      },
       onTracker: (refusal) => {
         const row = this.items.get(id) ?? this.seeds.get(id);
         const said = refusal ?? undefined;
@@ -704,7 +713,9 @@ export class DownloadQueue extends EventEmitter {
     const source = (): string => (torrentMetaExists(h.id) ? torrentMetaPath(h.id) : h.magnet);
     // The user's trackers stay off a private torrent, as in startEngine.
     const announce = h.private ? [] : this.trackers;
-    this.engine.add(h.id, source, h.dir, this.engineHandlers(h.id), announce, h.private);
+    // Its files' times from the last check it passed, if any, mark it a seed:
+    // checked in turn, and not at all while those times still hold.
+    this.engine.add(h.id, source, h.dir, this.engineHandlers(h.id), announce, h.private, h.mtimes ?? []);
   }
 
   // A magnet says nothing about being private; its metadata does, and by then
