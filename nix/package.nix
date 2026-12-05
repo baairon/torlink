@@ -49,16 +49,16 @@ in
 
 buildNpmPackage (finalAttrs: {
   pname = "torlink";
-  version = "1.11.1";
+  version = "1.12.0";
   src = fetchzip {
     url = "https://git.bairon.dev/baairon/torlink/archive/v${finalAttrs.version}.tar.gz";
-    hash = "sha256-bSdjiVpZJSVIicz4CT7a4mNj4xR42J8mfwXAd/9+zAA=";
+    hash = "sha256-OHJ2vB9mVnoi02YXAx5tT1AC+sAkCblhBEID2FZLiD8=";
   };
   __structuredAttrs = true;
   strictDeps = true;
 
   nodejs = nodejs_22;
-  npmDepsHash = "sha256-UpvVXnMeeYTKzg1GHdN1TLnd9SS5CMEtVmpDAKSkMvk=";
+  npmDepsHash = "sha256-X1VrKVWoR3Y2Wl6jGnSLlV8dzU1HGZZuAonts3aZXLs=";
   npmFlags = [ "--ignore-scripts" ]; # ignore-scripts for ip-set broken preinstall
 
   nativeBuildInputs = [ cmake ];
