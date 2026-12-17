@@ -37,6 +37,7 @@ const SOURCE_STYLE: Record<BuiltInSourceId, { tag: string; color: string }> = {
   "tpb-movies": { tag: "TPB", color: "#5fd0c5" },
   "tpb-tv": { tag: "TPB", color: "#5fd0c5" },
   bittorrented: { tag: "BT", color: "#7db8f0" },
+  rutor: { tag: "RT", color: "#f4a26b" },
 };
 
 // Tolerant lookup: a source id may be absent (a pasted magnet / bare infohash) or

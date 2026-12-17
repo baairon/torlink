@@ -6,7 +6,8 @@ export type BuiltInSourceId =
   | "subsplease"
   | "tpb-movies"
   | "tpb-tv"
-  | "bittorrented";
+  | "bittorrented"
+  | "rutor";
 
 // An indexer the user added in config.json is a source with an id of its own,
 // built from the name they gave it (see config/indexers.ts), so an id is a

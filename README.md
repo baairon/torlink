@@ -45,8 +45,8 @@ A short, hand-picked list of trusted sources:
 | Category | Sources |
 | --- | --- |
 | Games | FitGirl |
-| Movies | YTS, The Pirate Bay, BitTorrented |
-| TV | EZTV, The Pirate Bay, BitTorrented |
+| Movies | YTS, The Pirate Bay, BitTorrented, RuTor |
+| TV | EZTV, The Pirate Bay, BitTorrented, RuTor |
 | Anime | Nyaa, SubsPlease |
 
 Games are the only category that can run code, so they come from FitGirl alone, a repacker with a long, trusted track record; everything else is plain video and subtitles. If a source is down, the search carries on without it, and torlink tells you which one is offline.

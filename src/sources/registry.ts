@@ -4,6 +4,7 @@ import { fitgirl } from "./fitgirl";
 import { nyaa } from "./nyaa";
 import { subsplease } from "./subsplease";
 import { tpbMovies, tpbTv } from "./piratebay";
+import { rutor } from "./rutor";
 import { yts } from "./yts";
 import type { Source, SourceGroup, SourceId } from "./types";
 
@@ -16,6 +17,7 @@ const BUILT_IN: readonly Source[] = [
   nyaa,
   subsplease,
   bittorrented,
+  rutor,
 ];
 
 // The built-in list, then the indexers the user added in config.json. One array,
