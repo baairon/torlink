@@ -6,6 +6,8 @@ export type BuiltInSourceId =
   | "subsplease"
   | "tpb-movies"
   | "tpb-tv"
+  | "nnmclub-movies"
+  | "nnmclub-tv"
   | "bittorrented";
 
 // An indexer the user added in config.json is a source with an id of its own,
