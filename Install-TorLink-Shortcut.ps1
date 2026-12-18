@@ -1,4 +1,5 @@
 # Creates a "TorLink" desktop shortcut that opens a terminal and runs: npx torlnk
+# Icon is included in ps script, converted into a Base64String that will get converted back into the icon file when the script is run. 
 $dir = Join-Path $env:LOCALAPPDATA "TorLink"
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 $icon = Join-Path $dir "TorLink.ico"
