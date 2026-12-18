@@ -1,5 +1,27 @@
-# Creates a "TorLink" desktop shortcut that opens a terminal and runs: npx torlnk
-# Icon is included in ps script, converted into a Base64String that will get converted back into the icon file when the script is run. 
+# TorLink setup: allows this script to run, installs Node.js if missing,
+# then creates a "TorLink" desktop shortcut that runs: npx torlnk
+
+# 1. Bypass execution policy for THIS PowerShell session only (nothing permanent is changed)
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
+
+# 2. Install Node.js (LTS) if it isn't already installed
+if (Get-Command node -ErrorAction SilentlyContinue) {
+    Write-Host "Node.js already installed: $(node --version)"
+} elseif (Get-Command winget -ErrorAction SilentlyContinue) {
+    Write-Host "Installing Node.js LTS (you may see a permission prompt)..."
+    winget install --id OpenJS.NodeJS.LTS -e --silent --accept-package-agreements --accept-source-agreements
+    # Refresh PATH so node/npx are visible in this session
+    $env:Path = [Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [Environment]::GetEnvironmentVariable("Path","User")
+    if (Get-Command node -ErrorAction SilentlyContinue) {
+        Write-Host "Node.js installed: $(node --version)"
+    } else {
+        Write-Warning "Node.js install didn't finish. Install it from https://nodejs.org and run this script again."
+    }
+} else {
+    Write-Warning "winget not found. Install Node.js from https://nodejs.org, then run this script again."
+}
+
+# 3. Create the icon and desktop shortcut
 $dir = Join-Path $env:LOCALAPPDATA "TorLink"
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 $icon = Join-Path $dir "TorLink.ico"
