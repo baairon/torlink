@@ -2,17 +2,22 @@ import { fetchResilient, HttpError, USER_AGENT } from "../util/net";
 import { parseSize } from "../util/format";
 import { parseMagnet } from "./magnet";
 import { unescapeEntities } from "./rss";
-import type { SearchOptions, Source, SourceGroup, TorrentResult } from "./types";
+import type { SearchOptions, Source, SourceGroup, SourceId, TorrentResult } from "./types";
 
 // RuTor (rutor.info, with rutor.is as its mirror) is a general index with a
 // public HTML search: no login, no API. Its own categories are mapped to
-// English names and the torlink sidebar groups below; only categories that
-// belong to the groups this source feeds (Movies and TV) are searched, so
-// music, books, software and other non-sidebar categories never enter the
-// results. Games stays FitGirl's alone and Anime stays with its dedicated
-// sources. One title's releases can sit in several categories, so a search
-// asks each mapped category in turn. Every row carries a magnet link holding
-// the site's own trackers, and real swarm counts, so reportsHealth is true.
+// English names and the torlink sidebar groups below, and the full list is
+// maintained even though only two source objects search it today. Like The
+// Pirate Bay, RuTor is split by sidebar group: the Movies source searches the
+// categories mapped to Movies and tags its rows "rutor-movies", the TV source
+// does the same with "rutor-tv", so a movie release stays in the Movies tab
+// and a series release in TV (and a headless --category search asks for one
+// group only). Categories mapped to no fed group — Games and Anime, which
+// stay with FitGirl and their dedicated sources, Software until the sidebar
+// gains one, and the rest — are never searched. One title's releases can sit
+// in several categories, so each source asks each of its categories in turn.
+// Every row carries a magnet link holding the site's own trackers, and real
+// swarm counts, so reportsHealth is true.
 const HOSTS = ["rutor.info", "rutor.is"];
 
 // RuTor's categories, from the search form on the site, in the order it lists
@@ -46,13 +51,15 @@ export const RUTOR_CATEGORIES: readonly RutorCategory[] = [
   { id: 17, name: "Foreign releases", group: null },
 ];
 
-// The sidebar groups this source feeds, and the categories mapped to them.
-// Games stays with FitGirl and Anime with its dedicated sources.
-const FEED_GROUPS: readonly SourceGroup[] = ["Movies", "TV"];
-const SEARCH_CATEGORIES = RUTOR_CATEGORIES.filter(
-  (c): c is RutorCategory & { group: SourceGroup } =>
-    c.group !== null && FEED_GROUPS.includes(c.group),
-);
+// The categories each RuTor source searches: those mapped to its sidebar
+// group. The rest of the list above is maintained for the day a group gains
+// a tab (Software is the obvious next one).
+function categoriesForGroup(group: SourceGroup): readonly RutorCategory[] {
+  return RUTOR_CATEGORIES.filter((c) => c.group === group);
+}
+
+const MOVIE_CATEGORIES = categoriesForGroup("Movies");
+const TV_CATEGORIES = categoriesForGroup("TV");
 
 // /search/{page}/{category}/{method}{field}0/{sort}/{query}: page 0, one
 // mapped category, method 1 (every word of the query) in field 0 (the title
@@ -99,13 +106,14 @@ async function fetchPage(url: string, opts: SearchOptions): Promise<string> {
 async function searchCategory(
   host: string,
   path: string,
+  source: SourceId,
   opts: SearchOptions,
 ): Promise<TorrentResult[]> {
   const html = await fetchPage(`https://${host}${path}`, opts);
   if (!html.includes(INDEX)) {
     throw new HttpError(0, "RuTor did not answer with a results page");
   }
-  const { rows, results } = readRutorPage(html);
+  const { rows, results } = readRutorPage(html, source);
   // Rows were drawn but none could be read: the markup changed or every
   // magnet was unusable. That is a broken answer, not an empty search.
   if (rows > 0 && results.length === 0) {
@@ -114,12 +122,19 @@ async function searchCategory(
   return results;
 }
 
-async function search(query: string, opts: SearchOptions = {}): Promise<TorrentResult[]> {
-  const paths = SEARCH_CATEGORIES.map((c) => rutorPath(query, c.id));
+async function searchInCategories(
+  query: string,
+  categories: readonly RutorCategory[],
+  source: SourceId,
+  opts: SearchOptions = {},
+): Promise<TorrentResult[]> {
+  const paths = categories.map((c) => rutorPath(query, c.id));
   let lastError: unknown;
   for (const host of HOSTS) {
     try {
-      const pages = await Promise.all(paths.map((path) => searchCategory(host, path, opts)));
+      const pages = await Promise.all(
+        paths.map((path) => searchCategory(host, path, source, opts)),
+      );
       const byHash = new Map<string, TorrentResult>();
       for (const results of pages) {
         for (const r of results) {
@@ -175,7 +190,7 @@ function countOf(span: string | undefined): number {
   return Number(span?.replace(/<[^>]*>/g, "").match(/\d+/)?.[0] ?? 0);
 }
 
-function toResult(row: string): TorrentResult | null {
+function toResult(row: string, source: SourceId): TorrentResult | null {
   const magnet = row.match(/href="(magnet:[^"]*)"/)?.[1];
   const parsed = magnet ? parseMagnet(unescapeEntities(magnet)) : null;
   // A row without a usable magnet has nothing to add the torrent by.
@@ -196,7 +211,7 @@ function toResult(row: string): TorrentResult | null {
     sizeBytes: size ? parseSize(`${size[1]} ${size[2]}`) : 0,
     seeders: countOf(row.match(/<span class="green">([\s\S]*?)<\/span>/)?.[1]),
     leechers: countOf(row.match(/<span class="red">([\s\S]*?)<\/span>/)?.[1]),
-    source: "rutor",
+    source,
     // The site's own magnet, byte for byte: it names the trackers the swarm is
     // actually announced to.
     magnet: parsed.magnet,
@@ -206,27 +221,40 @@ function toResult(row: string): TorrentResult | null {
 
 // The page's rows and what they parsed to. `rows` separates an empty results
 // table from one whose rows could not be read at all.
-function readRutorPage(html: string): { rows: number; results: TorrentResult[] } {
+function readRutorPage(
+  html: string,
+  source: SourceId,
+): { rows: number; results: TorrentResult[] } {
   const byHash = new Map<string, TorrentResult>();
   let rows = 0;
   for (const m of html.matchAll(ROW)) {
     rows++;
-    const r = toResult(m[1]!);
+    const r = toResult(m[1]!, source);
     if (r && !byHash.has(r.infoHash)) byHash.set(r.infoHash, r);
   }
   return { rows, results: [...byHash.values()] };
 }
 
 // Pure and exported so the reading is tested without a request.
-export function parseRutorPage(html: string): TorrentResult[] {
-  return readRutorPage(html).results;
+export function parseRutorPage(html: string, source: SourceId): TorrentResult[] {
+  return readRutorPage(html, source).results;
 }
 
-export const rutor: Source = {
-  id: "rutor",
+export const rutorMovies: Source = {
+  id: "rutor-movies",
   label: "RuTor",
-  groups: FEED_GROUPS,
+  groups: ["Movies"],
   homepage: "https://rutor.info",
   reportsHealth: true,
-  search,
+  search: (query, opts = {}) =>
+    searchInCategories(query, MOVIE_CATEGORIES, "rutor-movies", opts),
+};
+
+export const rutorTv: Source = {
+  id: "rutor-tv",
+  label: "RuTor",
+  groups: ["TV"],
+  homepage: "https://rutor.info",
+  reportsHealth: true,
+  search: (query, opts = {}) => searchInCategories(query, TV_CATEGORIES, "rutor-tv", opts),
 };

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { rutor, parseRutorPage, rutorPath, RUTOR_CATEGORIES } from "./rutor";
+import { rutorMovies, rutorTv, parseRutorPage, rutorPath, RUTOR_CATEGORIES } from "./rutor";
 import { fetchResilient, HttpError } from "../util/net";
 
 vi.mock("../util/net", async (importOriginal) => {
@@ -57,14 +57,13 @@ const ROW_BAD_MAGNET = `<tr class="tum"><td>01&nbsp;Янв&nbsp;26</td><td colsp
 const HEADER = `<div id="index"><b>Найдено: </b> Результатов 6 (max. 2000)<table width="100%"><tr class="backgr"><td width="10px">Добавлен</td><td colspan="2">Название</td><td width="1px">Размер</td><td width="1px">Пиры</td></tr>`;
 const page = (rows: string[]): string => `${HEADER}${rows.join("")}</table></div>`;
 
-const askedUrl = (call: number): string => String(mockFetch.mock.calls[call]![0]);
-
 const okPage = (html: string): Response =>
   ({ ok: true, status: 200, text: async () => html }) as unknown as Response;
 
 const failed = (status: number): Response => ({ ok: false, status, body: null }) as unknown as Response;
 
-const CATEGORY_ORDER = [1, 5, 12, 4, 16, 6];
+const MOVIE_ORDER = [1, 5, 12];
+const TV_ORDER = [4, 16, 6];
 
 const hostOf = (url: string): string => new URL(url).host;
 
@@ -88,21 +87,26 @@ beforeEach(() => {
 
 describe("parseRutorPage", () => {
   it("reads a four-cell row: title, size, swarm counts, date and the site's own magnet", () => {
-    const [r] = parseRutorPage(page([ROW_FOUR_CELL]));
+    const [r] = parseRutorPage(page([ROW_FOUR_CELL]), "rutor-movies");
     expect(r).toEqual({
       infoHash: HASH_A,
       name: "Brindleflop Zizzlewump [amd64] [февраль] (2025) PC",
       sizeBytes: 1_250_000_000,
       seeders: 7,
       leechers: 2,
-      source: "rutor",
+      source: "rutor-movies",
       magnet: magnet(HASH_A),
       added: Date.UTC(2025, 1, 3) / 1000,
     });
   });
 
+  it("tags a row with the source it was read for", () => {
+    const [r] = parseRutorPage(page([ROW_CYRILLIC]), "rutor-tv");
+    expect(r!.source).toBe("rutor-tv");
+  });
+
   it("reads a five-cell row, where a comment count sits before the size", () => {
-    const [r] = parseRutorPage(page([ROW_FIVE_CELL]));
+    const [r] = parseRutorPage(page([ROW_FIVE_CELL]), "rutor-movies");
     expect(r).toMatchObject({
       infoHash: HASH_B,
       name: "Snozzlewhack Thimblewump [S02] (2024) WEB-DL 1080p | Glompsnorf",
@@ -115,24 +119,27 @@ describe("parseRutorPage", () => {
   });
 
   it("decodes the entity a title's apostrophe is escaped with", () => {
-    const [r] = parseRutorPage(page([ROW_APOSTROPHE]));
+    const [r] = parseRutorPage(page([ROW_APOSTROPHE]), "rutor-tv");
     expect(r!.name).toBe("Flimber'wump Zibblezot (2026) WEB-DL 2160p | 4K");
     expect(r).toMatchObject({ sizeBytes: 2_500_000_000, seeders: 0, leechers: 5 });
   });
 
   it("keeps a Cyrillic title as it is written", () => {
-    const [r] = parseRutorPage(page([ROW_CYRILLIC]));
+    const [r] = parseRutorPage(page([ROW_CYRILLIC]), "rutor-tv");
     expect(r!.name).toBe("Шлёпобряк / Flimberwump Zibblezot (2026) WEB-DL 1080p | Blip");
     expect(r).toMatchObject({ sizeBytes: 3_400_000_000, seeders: 3, leechers: 9 });
   });
 
   it("drops rows without a usable magnet and keeps one row per info hash", () => {
-    const out = parseRutorPage(page([ROW_NO_MAGNET, ROW_BAD_MAGNET, ROW_FOUR_CELL, ROW_FOUR_CELL]));
+    const out = parseRutorPage(
+      page([ROW_NO_MAGNET, ROW_BAD_MAGNET, ROW_FOUR_CELL, ROW_FOUR_CELL]),
+      "rutor-movies",
+    );
     expect(out.map((r) => r.infoHash)).toEqual([HASH_A]);
   });
 
   it("reads an empty results table as no matches", () => {
-    expect(parseRutorPage(page([]))).toEqual([]);
+    expect(parseRutorPage(page([]), "rutor-movies")).toEqual([]);
   });
 });
 
@@ -173,6 +180,14 @@ describe("RUTOR_CATEGORIES", () => {
       { id: 8, group: "Games" },
     ]);
   });
+
+  it("keeps Software mapped to no group until the sidebar gains one", () => {
+    expect(RUTOR_CATEGORIES.find((c) => c.name === "Software")).toEqual({
+      id: 9,
+      name: "Software",
+      group: null,
+    });
+  });
 });
 
 describe("rutorPath", () => {
@@ -196,32 +211,48 @@ describe("rutorPath", () => {
   });
 });
 
-describe("rutor", () => {
-  it("feeds Movies and TV only, never Games or Anime", () => {
-    expect(rutor.id).toBe("rutor");
-    expect(rutor.label).toBe("RuTor");
-    expect(rutor.groups).toEqual(["Movies", "TV"]);
-    expect(rutor.groups).not.toContain("Games");
-    expect(rutor.groups).not.toContain("Anime");
-    expect(rutor.reportsHealth).toBe(true);
+describe("rutor sources", () => {
+  it("split by sidebar group, like The Pirate Bay", () => {
+    expect(rutorMovies.id).toBe("rutor-movies");
+    expect(rutorMovies.label).toBe("RuTor");
+    expect(rutorMovies.groups).toEqual(["Movies"]);
+    expect(rutorMovies.reportsHealth).toBe(true);
+
+    expect(rutorTv.id).toBe("rutor-tv");
+    expect(rutorTv.label).toBe("RuTor");
+    expect(rutorTv.groups).toEqual(["TV"]);
+    expect(rutorTv.reportsHealth).toBe(true);
   });
 
-  it("asks the first host for each Movies and TV category and returns its rows", async () => {
+  it("asks the first host for each Movies category and tags its rows rutor-movies", async () => {
     serve(() => okPage(page([ROW_FOUR_CELL, ROW_FIVE_CELL])));
-    const results = await rutor.search("flimberwump");
+    const results = await rutorMovies.search("flimberwump");
     // Duplicate rows across categories collapse, and the best swarm comes first.
     expect(results.map((r) => r.infoHash)).toEqual([HASH_B, HASH_A]);
+    expect(results.map((r) => r.source)).toEqual(["rutor-movies", "rutor-movies"]);
     expect(askedUrls()).toEqual(
-      CATEGORY_ORDER.map((cat) => `https://rutor.info/search/0/${cat}/100/2/flimberwump/`),
+      MOVIE_ORDER.map((cat) => `https://rutor.info/search/0/${cat}/100/2/flimberwump/`),
+    );
+  });
+
+  it("asks the first host for each TV category and tags its rows rutor-tv", async () => {
+    serve(() => okPage(page([ROW_FOUR_CELL, ROW_FIVE_CELL])));
+    const results = await rutorTv.search("flimberwump");
+    expect(results.map((r) => r.infoHash)).toEqual([HASH_B, HASH_A]);
+    expect(results.map((r) => r.source)).toEqual(["rutor-tv", "rutor-tv"]);
+    expect(askedUrls()).toEqual(
+      TV_ORDER.map((cat) => `https://rutor.info/search/0/${cat}/100/2/flimberwump/`),
     );
   });
 
   it("browses each mapped category for an empty query", async () => {
     serve(() => okPage(page([])));
-    expect(await rutor.search("")).toEqual([]);
-    expect(askedUrls()).toEqual(
-      CATEGORY_ORDER.map((cat) => `https://rutor.info/browse/0/${cat}/0/0`),
-    );
+    expect(await rutorMovies.search("")).toEqual([]);
+    expect(await rutorTv.search("")).toEqual([]);
+    expect(askedUrls()).toEqual([
+      ...MOVIE_ORDER.map((cat) => `https://rutor.info/browse/0/${cat}/0/0`),
+      ...TV_ORDER.map((cat) => `https://rutor.info/browse/0/${cat}/0/0`),
+    ]);
   });
 
   it("moves on to the mirror when the first host does not answer", async () => {
@@ -229,9 +260,10 @@ describe("rutor", () => {
       () => new TypeError("fetch failed"),
       (cat) => okPage(page(cat === 4 ? [ROW_CYRILLIC] : [])),
     );
-    const results = await rutor.search("flimberwump");
-    expect(results.map((r) => r.source)).toEqual(["rutor"]);
+    const results = await rutorTv.search("flimberwump");
+    expect(results.map((r) => r.source)).toEqual(["rutor-tv"]);
     expect(askedUrls().some((url) => hostOf(url) === "rutor.is")).toBe(true);
+    expect(askedUrls().every((url) => TV_ORDER.includes(Number(new URL(url).pathname.split("/")[3])))).toBe(true);
   });
 
   it("moves on to the mirror when a host answers with a status that is not ok", async () => {
@@ -239,7 +271,7 @@ describe("rutor", () => {
       () => failed(404),
       (cat) => okPage(page(cat === 4 ? [ROW_CYRILLIC] : [])),
     );
-    expect(await rutor.search("flimberwump")).toHaveLength(1);
+    expect(await rutorTv.search("flimberwump")).toHaveLength(1);
     expect(askedUrls().some((url) => hostOf(url) === "rutor.is")).toBe(true);
   });
 
@@ -251,7 +283,7 @@ describe("rutor", () => {
       () => okPage("<br /><b>Fatal error</b>: Uncaught TypeError"),
       (cat) => okPage(page(cat === 4 ? [ROW_CYRILLIC] : [])),
     );
-    expect(await rutor.search("flimberwump")).toHaveLength(1);
+    expect(await rutorTv.search("flimberwump")).toHaveLength(1);
     expect(askedUrls().some((url) => hostOf(url) === "rutor.is")).toBe(true);
   });
 
@@ -260,7 +292,7 @@ describe("rutor", () => {
       () => okPage(page([ROW_NO_MAGNET, ROW_BAD_MAGNET])),
       (cat) => okPage(page(cat === 4 ? [ROW_CYRILLIC] : [])),
     );
-    expect(await rutor.search("flimberwump")).toHaveLength(1);
+    expect(await rutorTv.search("flimberwump")).toHaveLength(1);
     expect(askedUrls().some((url) => hostOf(url) === "rutor.is")).toBe(true);
   });
 
@@ -269,7 +301,7 @@ describe("rutor", () => {
       () => failed(403),
       () => failed(404),
     );
-    await expect(rutor.search("flimberwump")).rejects.toThrow("RuTor returned 404");
+    await expect(rutorMovies.search("flimberwump")).rejects.toThrow("RuTor returned 404");
   });
 
   it("passes the last host's retry failure through when no host answers", async () => {
@@ -285,25 +317,25 @@ describe("rutor", () => {
       () => first,
       () => second,
     );
-    await expect(rutor.search("flimberwump")).rejects.toBe(second);
+    await expect(rutorMovies.search("flimberwump")).rejects.toBe(second);
   });
 
   it("says so when no host answers with a results page", async () => {
     serve(() => okPage("<html><title>maintenance</title></html>"));
-    await expect(rutor.search("flimberwump")).rejects.toThrow("did not answer with a results page");
-    expect(mockFetch).toHaveBeenCalledTimes(CATEGORY_ORDER.length * 2);
+    await expect(rutorMovies.search("flimberwump")).rejects.toThrow("did not answer with a results page");
+    expect(mockFetch).toHaveBeenCalledTimes(MOVIE_ORDER.length * 2);
   });
 
   it("says so when no host answers with a usable row", async () => {
     serve(() => okPage(page([ROW_NO_MAGNET])));
-    await expect(rutor.search("flimberwump")).rejects.toThrow("no usable rows");
+    await expect(rutorMovies.search("flimberwump")).rejects.toThrow("no usable rows");
   });
 
   it("reads a search with no matches as an empty list", async () => {
     serve(() => okPage(page([])));
-    expect(await rutor.search("zzqqxxwwv")).toEqual([]);
+    expect(await rutorMovies.search("zzqqxxwwv")).toEqual([]);
     expect(askedUrls()).toEqual(
-      CATEGORY_ORDER.map((cat) => `https://rutor.info/search/0/${cat}/100/2/zzqqxxwwv/`),
+      MOVIE_ORDER.map((cat) => `https://rutor.info/search/0/${cat}/100/2/zzqqxxwwv/`),
     );
   });
 
@@ -313,7 +345,7 @@ describe("rutor", () => {
       ctrl.abort();
       return new Error("aborted");
     });
-    await expect(rutor.search("flimberwump", { signal: ctrl.signal })).rejects.toThrow("aborted");
+    await expect(rutorMovies.search("flimberwump", { signal: ctrl.signal })).rejects.toThrow("aborted");
     expect(askedUrls().every((url) => hostOf(url) === "rutor.info")).toBe(true);
   });
 });
