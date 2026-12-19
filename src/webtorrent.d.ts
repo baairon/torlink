@@ -10,6 +10,8 @@ declare module "webtorrent" {
   interface Wire {
     // tcpIncoming, tcpOutgoing, utpIncoming, utpOutgoing, webrtc, webSeed
     type: string;
+    // Sent to the peer as written; `v` is the client's name.
+    extendedHandshake: Record<string, unknown>;
   }
 
   // The part of a torrent's peer discovery the engine reaches for on its way
@@ -64,6 +66,9 @@ declare module "webtorrent" {
   }
 
   interface WebTorrentOptions {
+    // 20 bytes; a string is read as hex.
+    peerId?: Uint8Array;
+    userAgent?: string;
     maxConns?: number;
     dht?: boolean;
     utp?: boolean;
@@ -100,5 +105,5 @@ declare module "webtorrent" {
   }
 
   export default WebTorrent;
-  export type { Torrent, TorrentFile };
+  export type { Torrent, TorrentFile, Wire };
 }

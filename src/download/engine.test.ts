@@ -251,6 +251,23 @@ describe("TorrentEngine fixed ports (#164)", () => {
   });
 });
 
+describe("TorrentEngine client identity", () => {
+  it("names itself to trackers and peers", async () => {
+    const { TorrentEngine } = await import("./engine");
+    const engine = new TorrentEngine();
+    engine.add("test-id", MAGNET, "/downloads", {});
+    const { peerId, userAgent } = constructorCalls[0] as { peerId: Uint8Array; userAgent: string };
+    expect(peerId).toHaveLength(20);
+    expect(Buffer.from(peerId).toString()).toMatch(/^-TK\d{4}-[\w-]{12}$/);
+    expect(userAgent).toMatch(/^torlink\//);
+
+    const wire = { extendedHandshake: {} as Record<string, unknown> };
+    clients[0]!.torrents[0]!.emit("wire", wire);
+    expect(wire.extendedHandshake.v).toBe(userAgent);
+    engine.destroy();
+  });
+});
+
 describe("TorrentEngine bound to an interface (#164)", () => {
   it("turns off everything that would use another interface", async () => {
     vi.useFakeTimers();

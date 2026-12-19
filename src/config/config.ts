@@ -10,7 +10,7 @@ export interface Config {
   // whose other terminal apps do. Left out, the corners stay round.
   corners?: "square";
   // Written by hand: false keeps the splash plain all year. Left out, it
-  // follows the season (snow in December).
+  // follows the season (snow from December 7 through January 10).
   seasonal?: false;
 }
 

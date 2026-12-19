@@ -83,7 +83,7 @@ export function Splash({
   return (
     <Box height={height} flexDirection="column" justifyContent="center" alignItems="center">
       {snowing ? (
-        <Snowfall cols={cols} rows={height} clear={barWidth}>
+        <Snowfall cols={cols} rows={height}>
           {content}
         </Snowfall>
       ) : (

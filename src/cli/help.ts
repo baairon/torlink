@@ -195,7 +195,8 @@ bound to an interface
   ${configFile}
   edits                    apply on the next start
   "corners": "square"      square box corners in the TUI, in place of round
-  "seasonal": false        a plain splash all year, no snow in December
+  "seasonal": false        a plain splash all year, no snow from December 7 to
+                           January 10
   "indexers": [...]        your own search feeds, beside the built-in sources
                            in the TUI and torlnk search
 
@@ -217,8 +218,9 @@ indexers
   private torrents         keep to their own trackers, with no DHT, peer
                            exchange or local discovery; a tracker's refusal
                            shows on the row
-  client lists             torlink announces as WebTorrent, and a tracker that
-                           only lets listed clients in will refuse it
+  client lists             torlink announces as itself (torlink/<version>, peer
+                           ID -TK), and a tracker that only lets listed clients
+                           in will refuse it
   keys                     an indexer's url, a row's "link" and a private
                            magnet can hold yours; torlnk search prints them,
                            so keep its output to yourself

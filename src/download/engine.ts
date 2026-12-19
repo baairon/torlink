@@ -1,4 +1,5 @@
-import WebTorrent, { type Torrent } from "webtorrent";
+import { randomBytes } from "node:crypto";
+import WebTorrent, { type Torrent, type Wire } from "webtorrent";
 import {
   clearBindAddress,
   interfaceNames,
@@ -13,6 +14,19 @@ import {
   type NetworkStatus,
 } from "./network";
 import { cleanText, truncate } from "../util/format";
+import { VERSION } from "../version";
+
+// How torlink names itself: to HTTP trackers as their user agent, and to
+// peers in the extended handshake.
+const CLIENT = `torlink/${VERSION}`;
+
+// The Azureus-style peer ID every tracker and peer is given: -TK, the major
+// and minor version at two digits each, then twelve random characters.
+function peerId(): Uint8Array {
+  const [major = 0, minor = 0] = VERSION.split(".").map((n) => Number(n) || 0);
+  const two = (n: number): string => String(n % 100).padStart(2, "0");
+  return Buffer.from(`-TK${two(major)}${two(minor)}-${randomBytes(9).toString("base64url")}`);
+}
 
 export interface TorrentProgress {
   progress: number;
@@ -410,6 +424,8 @@ export class TorrentEngine {
       // default, which plaintext-only peers (torlink 1.10 among them) refuse.
       // 1.10 never encrypted, so neither does this.
       const opts = {
+        peerId: peerId(),
+        userAgent: CLIENT,
         secure: 0 as const,
         lsd: false,
         ...(this.net.peerPort ? { torrentPort: this.net.peerPort } : {}),
@@ -541,6 +557,11 @@ export class TorrentEngine {
     else this.checked(id);
 
     const handlers = reg.handlers;
+    // Before the extended handshake goes out, which is where a peer's client
+    // list reads the name from.
+    torrent.on("wire", (wire: Wire) => {
+      wire.extendedHandshake.v = CLIENT;
+    });
     torrent.on("metadata", () => {
       handlers.onMetadata?.({
         name: torrent.name,
