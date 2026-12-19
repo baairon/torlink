@@ -85,6 +85,24 @@ describe("DownloadQueue.add retry semantics", () => {
   });
 });
 
+describe("DownloadQueue sizes", () => {
+  it("takes the total from the torrent's metadata over the listing's, and the seed keeps it", () => {
+    const q = new DownloadQueue({ playlist: false });
+    q.add({ ...input, id: "sized", sizeBytes: 5_000 }, "/downloads/a");
+    const row = (): QueueItem => q.getItems().find((i) => i.id === "sized")!;
+    expect(row().totalBytes).toBe(5_000);
+    expect(row().files).toBeUndefined();
+
+    const handlers = engineAdds.findLast((c) => c[0] === "sized")![3] as AddHandlers;
+    handlers.onMetadata?.({ name: "Some Torrent", total: 9_000, files: 3 });
+    expect(row()).toMatchObject({ totalBytes: 9_000, files: 3 });
+
+    handlers.onDone?.();
+    expect(q.getSeed("sized")?.sizeBytes).toBe(9_000);
+    q.suspend();
+  });
+});
+
 describe("DownloadQueue private torrents", () => {
   const OWN = "http://own.example.org/announce?pk=xyz";
   const MINE = "udp://mine.example.org:1337/announce";

@@ -263,6 +263,34 @@ describe("handleApi", () => {
     expect("seedTimeMs" in body.seeds[2]!).toBe(false);
   });
 
+  it("reports metadata and byte totals on GET /downloads", async () => {
+    const row = { name: "Row", progress: 0, peers: 0, speed: 0, downloadedBytes: 0 };
+    runtime.queue = {
+      getItems: () => [
+        // A size from a search listing, held until the metadata arrives.
+        { ...row, id: "pending", status: "downloading", totalBytes: 5_000 },
+        { ...row, id: "measured", status: "downloading", files: 3, totalBytes: 9_000, downloadedBytes: 4_500 },
+        { ...row, id: "queued", status: "queued", totalBytes: 0 },
+        { ...row, id: "failed", status: "failed", files: 1, totalBytes: 100, downloadedBytes: 40, error: "ENOENT: /home/me/x" },
+      ],
+      getSeeds: () => [
+        { id: "seed", name: "Seed", status: "seeding", peers: 0, uploaded: 0, sizeBytes: 9_000 },
+        { id: "unsized", name: "Unsized", status: "paused", peers: 0, uploaded: 0, sizeBytes: 0 },
+      ],
+      getHistory: () => [],
+      networkStatus: () => NETWORK,
+    } as unknown as Runtime["queue"];
+    const res = await handleApi(runtime, null, "GET", "/downloads", undefined, "");
+    const body = res.body as { downloads: Record<string, unknown>[]; seeds: Record<string, unknown>[] };
+    expect(body.downloads[0]).toMatchObject({ id: "pending", metadata: false, totalBytes: null, downloadedBytes: 0 });
+    expect(body.downloads[1]).toMatchObject({ id: "measured", metadata: true, totalBytes: 9_000, downloadedBytes: 4_500 });
+    expect(body.downloads[2]).toMatchObject({ id: "queued", metadata: false, totalBytes: null });
+    expect(body.downloads[3]).toMatchObject({ id: "failed", metadata: true, totalBytes: 100, downloadedBytes: 40 });
+    expect(JSON.stringify(body)).not.toContain("/home/me");
+    expect(body.seeds[0]).toMatchObject({ id: "seed", totalBytes: 9_000 });
+    expect(body.seeds[1]).toMatchObject({ id: "unsized", totalBytes: null });
+  });
+
   it("reports the network state on GET /downloads and GET /network", async () => {
     const downloads = await handleApi(runtime, null, "GET", "/downloads", undefined, "");
     expect(downloads.body.network).toEqual(NETWORK);

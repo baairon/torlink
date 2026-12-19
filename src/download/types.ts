@@ -35,6 +35,8 @@ export interface QueueItem {
   speed: number;
   peers: number;
   eta?: number;
+  // How many files the torrent holds. Set by its own metadata and by nothing
+  // else, so its presence is how the API tells that the metadata is in.
   files?: number;
   error?: string;
   addedAt: number;

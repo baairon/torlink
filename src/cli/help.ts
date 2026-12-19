@@ -124,7 +124,9 @@ api
                            actions: pause, resume, start-seed, stop-seed,
                            remove, delete, seed-time
                            seed-time takes "seedTime":"30d" ("" = inherit)
-  GET  /downloads          active downloads and seeds
+  GET  /downloads          active downloads and seeds; a download's "metadata"
+                           is true once the torrent's own metadata is in, and
+                           "totalBytes" is null until then
   GET  /health             liveness (no auth)
   GET  /network            address, online, listen port, incoming peers
   POST /network            {"interface":..,"peerPort":..,"dhtPort":..}

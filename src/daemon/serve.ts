@@ -235,17 +235,25 @@ export async function applyControl(
 }
 
 function statusPayload(runtime: Runtime): Record<string, unknown> {
-  const downloads = runtime.queue.getItems().map((it) => ({
-    id: it.id,
-    name: it.name,
-    status: it.status,
-    progress: it.progress,
-    peers: it.peers,
-    speed: it.speed,
-    // What a private torrent's tracker said when it turned an announce down.
-    ...(it.status === "downloading" && it.trackerError ? { trackerError: it.trackerError } : {}),
-    ...(it.seedTimeMs !== undefined ? { seedTimeMs: it.seedTimeMs } : {}),
-  }));
+  const downloads = runtime.queue.getItems().map((it) => {
+    // Only the torrent's own metadata sets the file count. A size held before
+    // then came from a search listing, and is not reported as the total.
+    const metadata = it.files !== undefined;
+    return {
+      id: it.id,
+      name: it.name,
+      status: it.status,
+      progress: it.progress,
+      peers: it.peers,
+      speed: it.speed,
+      metadata,
+      totalBytes: metadata ? it.totalBytes : null,
+      downloadedBytes: it.downloadedBytes,
+      // What a private torrent's tracker said when it turned an announce down.
+      ...(it.status === "downloading" && it.trackerError ? { trackerError: it.trackerError } : {}),
+      ...(it.seedTimeMs !== undefined ? { seedTimeMs: it.seedTimeMs } : {}),
+    };
+  });
   const history = new Map(runtime.queue.getHistory().map((h) => [h.id, h]));
   const seeds = runtime.queue.getSeeds().map((s) => {
     const h = history.get(s.id);
@@ -255,6 +263,8 @@ function statusPayload(runtime: Runtime): Record<string, unknown> {
       status: s.status,
       peers: s.peers,
       uploaded: s.uploaded,
+      // The total its metadata gave while it downloaded; null if none was kept.
+      totalBytes: s.sizeBytes || null,
       ...(s.status === "seeding" && s.trackerError ? { trackerError: s.trackerError } : {}),
       // Only a torrent's own limit is reported; a daemon-wide --seed-time is
       // the caller's to know. seedUntil is when that own limit falls due.
