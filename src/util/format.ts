@@ -99,8 +99,15 @@ export function formatEtaShort(sec?: number): string {
   return `${s}s`;
 }
 
+// True for a code point a terminal interprets as part of a control or escape
+// sequence: C0 controls (including ESC 0x1b and BEL 0x07), DEL 0x7f, and the C1
+// controls 0x80-0x9f (which encode the 8-bit forms of CSI/OSC/ST).
+function isControlCodePoint(cp: number): boolean {
+  return cp <= 0x1f || cp === 0x7f || (cp >= 0x80 && cp <= 0x9f);
+}
+
 function isJunkCodePoint(cp: number): boolean {
-  if (cp < 0x20 || cp === 0x7f) return true;
+  if (isControlCodePoint(cp)) return true;
   if (cp === 0xfffd) return true;
   if (cp >= 0x200b && cp <= 0x200f) return true;
   if (cp >= 0x2028 && cp <= 0x202e) return true;
@@ -118,13 +125,6 @@ export function cleanText(s: string): string {
     if (!isJunkCodePoint(ch.codePointAt(0)!)) out += ch;
   }
   return out.replace(/\s+/g, " ").trim() || "Untitled";
-}
-
-// True for a code point a terminal interprets as part of a control or escape
-// sequence: C0 controls (including ESC 0x1b and BEL 0x07), DEL 0x7f, and the C1
-// controls 0x80-0x9f (which encode the 8-bit forms of CSI/OSC/ST).
-function isControlCodePoint(cp: number): boolean {
-  return cp <= 0x1f || cp === 0x7f || (cp >= 0x80 && cp <= 0x9f);
 }
 
 // Strip control/escape-capable characters from a string that will be printed

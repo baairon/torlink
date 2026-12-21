@@ -85,6 +85,18 @@ describe("cleanText", () => {
     expect(cleanText("Foo 🎬 Bar")).toBe("Foo Bar");
     expect(cleanText("🎬🎬")).toBe("Untitled");
   });
+
+  it("strips C1 controls (8-bit CSI/OSC/ST), like stripControl does", () => {
+    // A torrent name is attacker-influenced, and cleanText is what the list
+    // and detail views put it through. C1 OSC 52 writes the clipboard just
+    // like the ESC ] form.
+    const OSC = String.fromCharCode(0x9d);
+    const ST = String.fromCharCode(0x9c);
+    const CSI = String.fromCharCode(0x9b);
+    expect(cleanText(`Foo ${OSC}52;c;ZXZpbA==${ST} Bar`)).toBe("Foo 52;c;ZXZpbA== Bar");
+    expect(cleanText(`${CSI}31mred`)).toBe("31mred");
+    expect(cleanText("a\u0085b")).toBe("ab");
+  });
 });
 
 describe("truncate", () => {
