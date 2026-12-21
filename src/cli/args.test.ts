@@ -219,6 +219,11 @@ describe("parseCliArgs", () => {
     expect(parseCliArgs(["serve", "--port", "abc"]).kind).toBe("serve");
     expect((parseCliArgs(["serve", "--port", "abc"]) as { port?: number }).port).toBeUndefined();
   });
+  it("ignores a --port a socket could not listen on", () => {
+    expect((parseCliArgs(["serve", "--port", "99999"]) as { port?: number }).port).toBeUndefined();
+    expect((parseCliArgs(["files", "--port", "0"]) as { port?: number }).port).toBeUndefined();
+    expect((parseCliArgs(["serve", "--port", "65535"]) as { port?: number }).port).toBe(65535);
+  });
   it("parses files with defaults", () => {
     expect(parseCliArgs(["files"])).toEqual({
       kind: "files",
