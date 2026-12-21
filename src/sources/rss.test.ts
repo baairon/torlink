@@ -109,4 +109,10 @@ describe("unescapeEntities", () => {
   it("unescapes the common wordpress entities", () => {
     expect(unescapeEntities("a &amp; b &#8211; c&#8217;s")).toBe("a & b - c's");
   });
+
+  it("decodes one level, so an escaped entity stays text", () => {
+    expect(unescapeEntities("&amp;lt;")).toBe("&lt;");
+    expect(unescapeEntities("&amp;amp;")).toBe("&amp;");
+    expect(unescapeEntities("&amp;#8211;")).toBe("&#8211;");
+  });
 });
