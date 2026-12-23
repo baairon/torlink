@@ -3,14 +3,30 @@ import { parseUnixSeconds } from "../util/format";
 import { normalizeInfoHash } from "./magnet";
 import type { SearchOptions, SourceId, TorrentResult } from "./types";
 
+// The entities a WordPress feed writes, decoded in one pass. Chained
+// replacements decode twice: &amp;lt; became &lt; and the next replace turned
+// that into <, though the feed meant the three characters "&lt;".
+const ENTITIES: Record<string, string> = {
+  "&amp;": "&",
+  "&#38;": "&",
+  "&#038;": "&",
+  "&#8211;": "-",
+  "&#8212;": "-",
+  "&#8217;": "'",
+  "&#39;": "'",
+  "&#039;": "'",
+  "&apos;": "'",
+  "&#8220;": '"',
+  "&#8221;": '"',
+  "&quot;": '"',
+  "&lt;": "<",
+  "&gt;": ">",
+};
+
+const ENTITY = /&(?:amp|lt|gt|quot|apos|#0?38|#0?39|#8211|#8212|#8217|#8220|#8221);/g;
+
 export function unescapeEntities(s: string): string {
-  return s
-    .replace(/&#0?38;|&amp;/g, "&")
-    .replace(/&#8211;|&#8212;/g, "-")
-    .replace(/&#8217;|&#0?39;|&apos;/g, "'")
-    .replace(/&#8220;|&#8221;|&quot;/g, '"')
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">");
+  return s.replace(ENTITY, (entity) => ENTITIES[entity] ?? entity);
 }
 
 function parseRssItems(xml: string, source: SourceId): TorrentResult[] {
