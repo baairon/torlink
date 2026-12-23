@@ -1,4 +1,6 @@
 import { fetchResilient, HttpError, USER_AGENT } from "../util/net";
+import { parseUnixSeconds } from "../util/format";
+import { normalizeInfoHash } from "./magnet";
 import type { SearchOptions, SourceId, TorrentResult } from "./types";
 
 export function unescapeEntities(s: string): string {
@@ -18,12 +20,20 @@ function parseRssItems(xml: string, source: SourceId): TorrentResult[] {
     const magnetMatch = item.match(/href="(magnet:\?xt=urn:btih:[^"]+)"/i);
     if (!magnetMatch) continue;
     const magnet = unescapeEntities(magnetMatch[1]!);
-    const infoHash = magnet.match(/urn:btih:([a-zA-Z0-9]+)/)?.[1]?.toLowerCase() ?? "";
-    if (!infoHash) continue;
+    // The same torrent reaches torlink from several sources, and the hash is
+    // what tells them apart (dedupe, queue ids): a base32 btih from a feed must
+    // become the 40-char hex every other source reports, or the same torrent
+    // shows up twice and downloads twice.
+    const rawHash = magnet.match(/urn:btih:([a-zA-Z0-9]+)/)?.[1];
+    if (!rawHash) continue;
+    const infoHash = normalizeInfoHash(rawHash);
 
     const name = unescapeEntities(item.match(/<title>(.*?)<\/title>/)?.[1] ?? "Unknown Title");
     const addedStr = item.match(/<pubDate>(.*?)<\/pubDate>/)?.[1] ?? "";
-    const added = addedStr ? new Date(addedStr).getTime() / 1000 : 0;
+    // Date.parse returns NaN for anything it cannot read, and NaN is a number:
+    // it would flow into a sort comparator and make the whole order
+    // implementation-defined (see parseUnixSeconds).
+    const added = parseUnixSeconds(addedStr) ?? 0;
 
     out.push({ infoHash, name, sizeBytes: 0, seeders: 0, leechers: 0, source, magnet, added });
   }

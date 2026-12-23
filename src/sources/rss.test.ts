@@ -91,6 +91,29 @@ describe("fetchWordpressRss", () => {
     await expect(fetchWordpressRss("https://x.site", "fitgirl", "")).rejects.toThrow("404");
   });
 
+  it("normalizes a base32 info hash to the hex every other source reports", async () => {
+    const base32 = "MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U";
+    mockFetch.mockResolvedValueOnce(
+      page(feed(
+        `<item><title>Game</title><pubDate>Tue, 30 Jun 2026 00:00:00 +0000</pubDate>` +
+          `<a href="magnet:?xt=urn:btih:${base32}&amp;dn=x">magnet</a></item>`,
+      )),
+    );
+    const results = await fetchWordpressRss("https://x.site", "fitgirl", "");
+    expect(results[0]!.infoHash).toBe("6162636465666768696a6b6c6d6e6f7071727374");
+  });
+
+  it("keeps added a finite number when pubDate cannot be read", async () => {
+    mockFetch.mockResolvedValueOnce(
+      page(feed(
+        `<item><title>Game</title><pubDate>not a date</pubDate>` +
+          `<a href="magnet:?xt=urn:btih:${"a".repeat(40)}&amp;dn=x">magnet</a></item>`,
+      )),
+    );
+    const results = await fetchWordpressRss("https://x.site", "fitgirl", "");
+    expect(Number.isFinite(results[0]!.added)).toBe(true);
+  });
+
   it("builds relevance-sorted search urls and pages with &paged=", async () => {
     mockFetch
       .mockResolvedValueOnce(page(feed(...hashes(10, "a").map(item))))
