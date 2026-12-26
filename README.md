@@ -26,6 +26,8 @@ Type what you're looking for and press Enter. Results stream in from every sourc
   <img src="https://git.bairon.dev/baairon/torlink/raw/branch/main/preview/browse.svg?v=1.10.0" alt="torlink's browse view with two results marked for a batch download" style="max-width: 832px; width: 100%; height: auto;">
 </p>
 
+Press Enter on a result to open Details, including a DESCRIPTION from the source when available. Use ↑/↓ or Page Up/Page Down to scroll longer descriptions; Escape returns to results. Sources that do not supply a description show an availability message.
+
 ## Your downloads
 
 Active downloads sit up top with their progress, speed, and time left; when one finishes it drops into Recently downloaded just below, so the list stays tidy. Everything's still there when you come back, and anything interrupted picks up where it left off.

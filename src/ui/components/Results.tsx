@@ -5,17 +5,16 @@ import { Spinner } from "./Spinner";
 import { SearchBar } from "./SearchBar";
 import { TextField } from "./TextField";
 import { Panel } from "./Panel";
-import { Rule } from "./Rule";
+import { TorrentDetail } from "./TorrentDetail";
 import { useConcurrentSearch } from "../hooks/useConcurrentSearch";
 import { getSource, SOURCES } from "../../sources/registry";
 import { pageStep, stickCursor, wrapStep, windowStart, resultsPanelOuter } from "../move";
 import { sortResults, nextSort, sortLabel, sortArrow, type Sort, type SortField } from "../sort";
 import { filterResults } from "../filter";
 import { COLOR, GUTTER, ICON, sourceStyle } from "../theme";
-import { cleanText, formatBytes, formatCount, formatRelative, stripControl, truncate } from "../../util/format";
+import { cleanText, formatBytes, formatCount, formatRelative, truncate } from "../../util/format";
 import {
   CUSTOM_SOURCE_PREFIX,
-  LINK_KEY,
   type Source,
   type TorrentResult,
 } from "../../sources/types";
@@ -27,113 +26,6 @@ type Mode = "list" | "search" | "detail" | "filter";
 const MARK_W = 2;
 
 const PLACEHOLDER = "Search, paste a magnet, or drop a .torrent…";
-
-function DetailRow({ label, value }: { label: string; value: ReactNode }) {
-  return (
-    <Box>
-      <Box width={9} flexShrink={0}>
-        <Text dimColor>{label}</Text>
-      </Box>
-      <Box flexGrow={1} minWidth={0}>{value}</Box>
-    </Box>
-  );
-}
-
-function Detail({ r, width }: { r: TorrentResult; width: number }) {
-  const ss = sourceStyle(r.source);
-  const date = formatRelative(r.added);
-  const health =
-    r.seeders || r.leechers ? (
-      <Text>
-        <Text color={r.seeders > 0 ? COLOR.good : undefined} bold={r.seeders > 0}>
-          {r.seeders}
-        </Text>
-        <Text dimColor>{` seeders ${ICON.dot} ${r.leechers} leechers`}</Text>
-      </Text>
-    ) : (
-      <Text dimColor>unknown</Text>
-    );
-  return (
-    <Box flexDirection="column">
-      <Box>
-        <Box flexGrow={1} minWidth={0}>
-          <Text bold color={COLOR.text} wrap="truncate-end">
-            {cleanText(r.name)}
-          </Text>
-        </Box>
-        <Box flexShrink={0} marginLeft={2}>
-          <Text color={ss.color} bold>
-            {ss.tag}
-          </Text>
-        </Box>
-      </Box>
-      <Rule width={width} />
-      <Box marginTop={1} flexDirection="column">
-        <DetailRow
-          label="Size"
-          value={
-            r.sizeBytes > 0 ? (
-              <Text color={COLOR.text}>{formatBytes(r.sizeBytes)}</Text>
-            ) : (
-              <Text dimColor>unknown</Text>
-            )
-          }
-        />
-        <DetailRow label="Health" value={health} />
-        {r.numFiles ? (
-          <DetailRow label="Files" value={<Text dimColor>{String(r.numFiles)}</Text>} />
-        ) : null}
-        {date ? <DetailRow label="Added" value={<Text dimColor>{date}</Text>} /> : null}
-        {/* A row that attaches its .torrent file is added through it. Until that
-            file is read it may have no info hash and no magnet; the file's
-            address is never shown, it can hold a key. */}
-        <DetailRow
-          label="Hash"
-          value={
-            r.infoHash.startsWith(LINK_KEY) ? (
-              <Text dimColor>known once added</Text>
-            ) : (
-              <Text color={COLOR.alt} dimColor wrap="truncate-end">
-                {stripControl(r.infoHash)}
-              </Text>
-            )
-          }
-        />
-        <DetailRow
-          label="Magnet"
-          value={
-            !r.magnet ? (
-              <Text dimColor>none, added through its torrent file</Text>
-            ) : (
-              <Text color={COLOR.alt} dimColor wrap="truncate-end">
-                {stripControl(r.magnet)}
-              </Text>
-            )
-          }
-        />
-      </Box>
-      <Box marginTop={1}>
-        <Text color={COLOR.accent} bold>
-          d
-        </Text>
-        <Text color={COLOR.text}> Download</Text>
-        <Text dimColor>{`  ${ICON.dot}  `}</Text>
-        <Text color={COLOR.accent} bold>
-          y
-        </Text>
-        <Text color={COLOR.text}> Copy</Text>
-        <Text dimColor>{`  ${ICON.dot}  `}</Text>
-        <Text color={COLOR.accent} bold>
-          e
-        </Text>
-        <Text color={COLOR.text}> Export</Text>
-        <Text dimColor>{`  ${ICON.dot}  `}</Text>
-        <Text color={COLOR.alt}>esc</Text>
-        <Text dimColor> back</Text>
-      </Box>
-    </Box>
-  );
-}
 
 export function Results() {
   const {
@@ -479,7 +371,7 @@ export function Results() {
           height={panelOuter}
         >
           {mode === "detail" && detail ? (
-            <Detail r={detail} width={Math.max(10, contentWidth - 4)} />
+            <TorrentDetail key={detail.infoHash} r={detail} width={Math.max(10, contentWidth - 4)} height={panelOuter - 1} />
           ) : (
             <>
               <Box>{status()}</Box>

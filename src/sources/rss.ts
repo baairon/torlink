@@ -1,6 +1,7 @@
 import { fetchResilient, HttpError, USER_AGENT } from "../util/net";
 import { parseUnixSeconds } from "../util/format";
 import { normalizeInfoHash } from "./magnet";
+import { plainDescription, descriptionField } from "./description";
 import type { SearchOptions, SourceId, TorrentResult } from "./types";
 
 export function unescapeEntities(s: string): string {
@@ -35,7 +36,9 @@ function parseRssItems(xml: string, source: SourceId): TorrentResult[] {
     // implementation-defined (see parseUnixSeconds).
     const added = parseUnixSeconds(addedStr) ?? 0;
 
-    out.push({ infoHash, name, sizeBytes: 0, seeders: 0, leechers: 0, source, magnet, added });
+    const description = plainDescription(descriptionField(item, "content:encoded")) ||
+      plainDescription(descriptionField(item, "description")) || undefined;
+    out.push({ infoHash, name, sizeBytes: 0, seeders: 0, leechers: 0, source, magnet, added, description });
   }
   return out;
 }
