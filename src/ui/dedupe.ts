@@ -28,6 +28,7 @@ function merge(a: TorrentResult, b: TorrentResult): TorrentResult {
     magnet: win.magnet ? mergeMagnetTrackers(win.magnet, [lost.magnet]) : lost.magnet,
     numFiles: win.numFiles ?? lost.numFiles,
     added: win.added ?? lost.added,
+    description: win.description || lost.description,
     ...(link !== undefined ? { link } : {}),
   };
 }

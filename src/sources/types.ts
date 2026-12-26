@@ -31,6 +31,9 @@ export interface TorrentResult {
   source: SourceId;
   magnet: string;
   added?: number;
+  description?: string;
+  // Identifier for an optional description request to this row's source.
+  descriptionId?: string;
   // Set by a source whose rows differ, some carrying swarm counts and some
   // not. It overrides the source's reportsHealth for this one row.
   healthKnown?: boolean;
@@ -60,4 +63,5 @@ export interface Source {
   // never drop those rows).
   reportsHealth: boolean;
   search(query: string, opts?: SearchOptions): Promise<TorrentResult[]>;
+  getDescription?(result: TorrentResult, opts?: SearchOptions): Promise<string | undefined>;
 }
