@@ -17,20 +17,46 @@ interface Edit {
   cursor: number;
 }
 
+const isHigh = (c: number): boolean => c >= 0xd800 && c <= 0xdbff;
+const isLow = (c: number): boolean => c >= 0xdc00 && c <= 0xdfff;
+const clamp = (value: string, cursor: number): number =>
+  Math.max(0, Math.min(value.length, cursor));
+
+// One code point left (or right) of the cursor. Arrow keys and backspace work
+// on what the user sees, and half of a surrogate pair is not a character: it
+// renders as a replacement glyph and leaves a lone surrogate no later edit can
+// repair. A cursor that somehow sits inside a pair moves to that pair's edge.
+export function stepLeft(value: string, cursor: number): number {
+  const at = clamp(value, cursor);
+  if (at === 0) return 0;
+  if (isLow(value.charCodeAt(at)) && isHigh(value.charCodeAt(at - 1))) return at - 1;
+  if (isLow(value.charCodeAt(at - 1)) && at >= 2 && isHigh(value.charCodeAt(at - 2))) return at - 2;
+  return at - 1;
+}
+
+export function stepRight(value: string, cursor: number): number {
+  const at = clamp(value, cursor);
+  if (at >= value.length) return value.length;
+  if (isLow(value.charCodeAt(at)) && isHigh(value.charCodeAt(at - 1))) return at + 1;
+  if (isHigh(value.charCodeAt(at)) && isLow(value.charCodeAt(at + 1))) return at + 2;
+  return at + 1;
+}
+
 export function deleteBefore(value: string, cursor: number): Edit {
-  if (cursor === 0) return { value, cursor };
-  return {
-    value: value.slice(0, cursor - 1) + value.slice(cursor),
-    cursor: cursor - 1,
-  };
+  const at = clamp(value, cursor);
+  if (at === 0) return { value, cursor: at };
+  const start = stepLeft(value, at);
+  // A cursor inside a pair deletes the whole code point it sits in.
+  const end = isLow(value.charCodeAt(at)) && isHigh(value.charCodeAt(at - 1)) ? at + 1 : at;
+  return { value: value.slice(0, start) + value.slice(end), cursor: start };
 }
 
 export function deleteAt(value: string, cursor: number): Edit {
-  if (cursor === value.length) return { value, cursor };
-  return {
-    value: value.slice(0, cursor) + value.slice(cursor + 1),
-    cursor,
-  };
+  const at = clamp(value, cursor);
+  if (at === value.length) return { value, cursor: at };
+  const end = stepRight(value, at);
+  const start = isLow(value.charCodeAt(at)) && isHigh(value.charCodeAt(at - 1)) ? at - 1 : at;
+  return { value: value.slice(0, start) + value.slice(end), cursor: start };
 }
 
 export function deleteWordBefore(value: string, cursor: number): Edit {
@@ -124,7 +150,7 @@ export function TextField({
           onExitLeft?.();
           return;
         }
-        setCursor(cursor - 1);
+        setCursor(stepLeft(value, cursor));
         return;
       }
       if (key.rightArrow) {
@@ -132,7 +158,7 @@ export function TextField({
           setCursor(wordRight(value, cursor));
           return;
         }
-        setCursor(Math.min(value.length, cursor + 1));
+        setCursor(stepRight(value, cursor));
         return;
       }
       if (key.delete) {
