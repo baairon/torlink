@@ -1,5 +1,6 @@
 import { fetchResilient, HttpError, USER_AGENT } from "../util/net";
 import { buildMagnet } from "./magnet";
+import { plainDescription } from "./description";
 import type { SearchOptions, Source, TorrentResult } from "./types";
 
 const HOSTS = ["yts.mx", "yts.am", "yts.rs"];
@@ -14,6 +15,9 @@ interface YtsTorrent {
 }
 interface YtsMovie {
   title_long?: string;
+  description_full?: string;
+  summary?: string;
+  synopsis?: string;
   title?: string;
   date_uploaded_unix?: number;
   torrents?: YtsTorrent[];
@@ -65,6 +69,7 @@ async function search(query: string, opts: SearchOptions = {}): Promise<TorrentR
         source: "yts",
         magnet: buildMagnet(infoHash, name),
         added: movie.date_uploaded_unix,
+        description: plainDescription(movie.description_full) || plainDescription(movie.synopsis) || plainDescription(movie.summary) || undefined,
       });
     }
   }

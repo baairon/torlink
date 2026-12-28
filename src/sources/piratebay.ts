@@ -1,5 +1,6 @@
 import { fetchResilient, HttpError, USER_AGENT } from "../util/net";
 import { buildMagnet } from "./magnet";
+import { plainDescription } from "./description";
 import type { SearchOptions, Source, SourceId, TorrentResult } from "./types";
 
 const API = "https://apibay.org";
@@ -39,6 +40,7 @@ function toResult(it: ApibayItem, source: SourceId): TorrentResult | null {
     source,
     magnet: buildMagnet(infoHash, name),
     added: Number(it.added) || undefined,
+    descriptionId: it.id === undefined ? undefined : String(it.id),
   };
 }
 
@@ -86,6 +88,19 @@ async function search(
   return out;
 }
 
+async function getDescription(result: TorrentResult, opts: SearchOptions = {}): Promise<string | undefined> {
+  if (!result.descriptionId || !/^\d+$/.test(result.descriptionId)) return undefined;
+  const res = await fetchResilient(
+    `${API}/t.php?id=${encodeURIComponent(result.descriptionId)}`,
+    { headers: { "User-Agent": USER_AGENT }, signal: opts.signal, retries: 0 },
+  );
+  if (!res.ok) throw new HttpError(res.status, `Pirate Bay returned ${res.status}`);
+  const json = await res.json() as { info_hash?: string; descr?: string };
+  // A stale or incorrect provider answer must never describe another torrent.
+  if (json.info_hash?.toLowerCase() !== result.infoHash) return undefined;
+  return plainDescription(json.descr) || undefined;
+}
+
 export const tpbMovies: Source = {
   id: "tpb-movies",
   label: "TPB",
@@ -93,6 +108,7 @@ export const tpbMovies: Source = {
   homepage: "https://thepiratebay.org",
   reportsHealth: true,
   search: (query, opts = {}) => search(query, MOVIE_CATS, TOP_MOVIES, "tpb-movies", opts),
+  getDescription,
 };
 
 export const tpbTv: Source = {
@@ -102,4 +118,5 @@ export const tpbTv: Source = {
   homepage: "https://thepiratebay.org",
   reportsHealth: true,
   search: (query, opts = {}) => search(query, TV_CATS, TOP_TV, "tpb-tv", opts),
+  getDescription,
 };

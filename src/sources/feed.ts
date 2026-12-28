@@ -4,6 +4,7 @@ import { decodeText } from "../util/decode";
 import { fetchResilient, HttpError, readCapped, USER_AGENT } from "../util/net";
 import { cleanText, parseSize, parseUnixSeconds, truncate } from "../util/format";
 import { buildMagnet, normalizeInfoHash, parseMagnet, type ParsedMagnet } from "./magnet";
+import { plainDescription } from "./description";
 import {
   LINK_KEY,
   type SearchOptions,
@@ -244,6 +245,7 @@ function toResult(item: string, source: SourceId, base?: string): TorrentResult 
     leechers,
     source,
     magnet: id.magnet,
+    description: plainDescription(pick(fields, /^(description|summary|content|encoded)$/)) || undefined,
     ...(added !== undefined ? { added } : {}),
     ...(seeders !== undefined ? { healthKnown: true } : {}),
     ...(id.link !== undefined ? { link: id.link } : {}),

@@ -33,7 +33,7 @@ export const HELP_GROUPS: HelpGroup[] = [
       { keys: "s", label: "Sort results" },
       { keys: "z", label: "Hide dead torrents" },
       { keys: "y", label: "Copy magnet" },
-      { keys: "↵", label: "Open details" },
+      { keys: "↵", label: "Details (↑↓/pgup/pgdn)" },
       { keys: "e", label: "Export as .torrent" },
       { keys: "m", label: "Paste magnet or .torrent" },
     ],
@@ -117,7 +117,7 @@ export function footerHints(
     return [{ keys: "p", label: "Pause" }, { keys: "c", label: "Cancel" }, FOLDER, TORRENT, SWITCH, ALWAYS];
   }
   return [
-    NAVIGATE,
+    resultFocus === "detail" ? { keys: "↑↓", label: "Scroll" } : NAVIGATE,
     // The footer advertises only the default download key; D (download to a
     // chosen folder) stays bound but lives in the `?` sheet alone.
     { keys: "d", label: "Download" },

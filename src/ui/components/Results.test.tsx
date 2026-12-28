@@ -87,6 +87,29 @@ async function type(u: RenderedUI, text: string, expectCount: number): Promise<v
   await vi.waitFor(() => expect(u.frame()).toContain(`(${expectCount})`));
 }
 
+describe("Results description details", () => {
+  it("opens source prose with Enter, retains actions, and returns to results with Escape", async () => {
+    const startDownload = vi.fn();
+    const copyMagnet = vi.fn();
+    const fetchAndExportTorrent = vi.fn();
+    const r = { ...LIST[0]!, description: "Uploader release notes for this torrent." };
+    const u = await mount([r], { listRows: 28, startDownload, copyMagnet, fetchAndExportTorrent });
+    u.press(KEY.enter);
+    await vi.waitFor(() => expect(u.frame()).toContain("DESCRIPTION"));
+    expect(u.frame()).toContain(r.description);
+    for (const key of ["d", "y", "e"]) {
+      u.press(key);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    }
+    expect(startDownload).toHaveBeenCalledTimes(1);
+    expect(copyMagnet).toHaveBeenCalledTimes(1);
+    expect(fetchAndExportTorrent).toHaveBeenCalledTimes(1);
+    u.press(KEY.esc);
+    await vi.waitFor(() => expect(u.frame()).toContain("Results (1)"));
+    expect(u.frame()).not.toContain("DESCRIPTION");
+  });
+});
+
 describe("Results filter UI", () => {
   it("shows no filter bar by default", async () => {
     const u = await mount();
@@ -480,6 +503,8 @@ describe("Results with a row added through its .torrent file", () => {
     const u = await mount(rows, { fetchAndExportTorrent, copyMagnet });
     expect(u.frame()).not.toContain("link:");
     u.press(KEY.enter);
+    await vi.waitFor(() => expect(u.frame()).toContain("Details"));
+    u.press("\u001b[6~");
     await vi.waitFor(() => expect(u.frame()).toContain("known once added"));
     expect(u.frame()).toContain("none, added through its torrent file");
     expect(u.frame()).not.toMatch(/s3cret|index\.example|link:0123/);
@@ -500,6 +525,8 @@ describe("Results with a row added through its .torrent file", () => {
     const hash = "c".repeat(40);
     const u = await mount([{ ...t(hash, "row with a hash and a torrent"), magnet: "", link: LINK }]);
     u.press(KEY.enter);
+    await vi.waitFor(() => expect(u.frame()).toContain("Details"));
+    u.press("\u001b[6~");
     await vi.waitFor(() => expect(u.frame()).toContain(hash));
     expect(u.frame()).toContain("none, added through its torrent file");
   });
@@ -516,6 +543,8 @@ describe("Results with a row added through its .torrent file", () => {
     await vi.waitFor(() => expect(copyMagnet).toHaveBeenCalledTimes(1));
     expect(copyMagnet.mock.calls[0]![0].magnet).toBe(lent.magnet);
     u.press(KEY.enter);
+    await vi.waitFor(() => expect(u.frame()).toContain("Details"));
+    u.press("\u001b[6~");
     await vi.waitFor(() => expect(u.frame()).toContain("Magnet"));
     expect(u.frame()).not.toContain("none, added through its torrent file");
     expect(u.frame()).not.toMatch(/s3cret|index\.example/);
