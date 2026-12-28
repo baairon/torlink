@@ -3,12 +3,14 @@ import os from "node:os";
 import path from "node:path";
 import { promises as fs } from "node:fs";
 import {
+  createScanner,
   isWatchCandidate,
   firstMeaningfulLine,
   processFile,
   PROCESSED_DIR,
   FAILED_DIR,
 } from "./watch";
+import { deleteTorrentMeta } from "../download/persist";
 import type { Runtime } from "./runtime";
 
 const HASH = "abcdef0123456789abcdef0123456789abcdef01";
@@ -37,7 +39,7 @@ describe("firstMeaningfulLine", () => {
   });
 });
 
-describe("processFile", () => {
+describe("watch folder", () => {
   let dir: string;
   let downloadDir: string;
   let add: ReturnType<typeof vi.fn>;
@@ -55,6 +57,44 @@ describe("processFile", () => {
   afterEach(async () => {
     await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
     await fs.rm(downloadDir, { recursive: true, force: true }).catch(() => {});
+  });
+
+  it("waits for a .torrent to stop growing before adding it once", async () => {
+    const scan = createScanner(runtime, dir);
+    const file = path.join(dir, "drop.torrent");
+    const torrent = `d4:infod6:lengthi4e4:name8:test.txt12:piece lengthi16384e6:pieces20:${"p".repeat(20)}ee`;
+    // A coarse filesystem timestamp can stay the same across both writes.
+    await fs.writeFile(file, torrent.slice(0, 10));
+    await fs.utimes(file, 1000, 1000);
+    await scan();
+    expect(await fs.readdir(dir)).toEqual(["drop.torrent"]);
+
+    await fs.appendFile(file, torrent.slice(10));
+    await fs.utimes(file, 1000, 1000);
+    await scan();
+    expect(add).not.toHaveBeenCalled();
+    await scan();
+    await scan();
+    expect(add).toHaveBeenCalledOnce();
+    deleteTorrentMeta(add.mock.calls[0]![0].id);
+    expect(await fs.readdir(dir)).toEqual([PROCESSED_DIR]);
+  });
+
+  it("waits through a same-size rewrite without delaying a stable invalid file", async () => {
+    const scan = createScanner(runtime, dir);
+    const file = path.join(dir, "drop.txt");
+    await fs.writeFile(file, "x".repeat(HASH.length));
+    await fs.utimes(file, 1000, 1000);
+    await fs.writeFile(path.join(dir, "junk.txt"), "invalid");
+    await scan();
+
+    await fs.writeFile(file, HASH);
+    await fs.utimes(file, 2000, 2000);
+    await scan();
+    expect(add).not.toHaveBeenCalled();
+    expect(await fs.readdir(path.join(dir, FAILED_DIR))).toHaveLength(1);
+    await scan();
+    expect(add).toHaveBeenCalledOnce();
   });
 
   it("adds a magnet from a .magnet file and archives it to .processed", async () => {

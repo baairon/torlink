@@ -71,15 +71,27 @@ export async function processFile(runtime: Runtime, dir: string, name: string): 
   return outcome;
 }
 
-async function scanOnce(runtime: Runtime, dir: string): Promise<void> {
-  const entries = await fs.readdir(dir).catch(() => [] as string[]);
-  for (const name of entries) {
-    if (!isWatchCandidate(name)) continue;
-    const stat = await fs.stat(path.join(dir, name)).catch(() => null);
-    if (!stat || !stat.isFile() || stat.size === 0) continue; // skip dirs / in-flight writes
-    const outcome = await processFile(runtime, dir, name);
-    log(`${outcome}: ${name}`);
-  }
+// A nonempty file may still be copying. Wait for two matching polls before
+// reading it. Keeping only the last poll also forgets files that disappeared.
+export function createScanner(runtime: Runtime, dir: string) {
+  let pending = new Map<string, { size: number; mtimeMs: number }>();
+  return async function scanOnce(): Promise<void> {
+    const previous = pending;
+    pending = new Map();
+    const entries = await fs.readdir(dir).catch(() => [] as string[]);
+    for (const name of entries) {
+      if (!isWatchCandidate(name)) continue;
+      const stat = await fs.stat(path.join(dir, name)).catch(() => null);
+      if (!stat || !stat.isFile() || stat.size === 0) continue;
+      const last = previous.get(name);
+      if (!last || last.size !== stat.size || last.mtimeMs !== stat.mtimeMs) {
+        pending.set(name, { size: stat.size, mtimeMs: stat.mtimeMs });
+        continue;
+      }
+      const outcome = await processFile(runtime, dir, name);
+      log(`${outcome}: ${name}`);
+    }
+  };
 }
 
 const POLL_MS = 2000;
@@ -111,13 +123,14 @@ export async function runWatch(
   log(`watching ${dir}`);
   log(`downloads -> ${runtime.downloadDir}`);
 
-  await scanOnce(runtime, dir);
+  const scanOnce = createScanner(runtime, dir);
+  await scanOnce();
   // Serialize scans: one in flight at a time so a slow add never overlaps itself.
   let scanning = false;
   const timer = setInterval(() => {
     if (scanning) return;
     scanning = true;
-    void scanOnce(runtime, dir).finally(() => {
+    void scanOnce().finally(() => {
       scanning = false;
     });
   }, POLL_MS);
