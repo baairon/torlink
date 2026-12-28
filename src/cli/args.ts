@@ -91,7 +91,9 @@ function readFlags(args: string[]): { flags: Record<string, string>; rest: strin
 function parsePort(raw: string | undefined): number | undefined {
   if (!raw) return undefined;
   const n = Number.parseInt(raw, 10);
-  return Number.isFinite(n) && n > 0 ? n : undefined;
+  // validPort, like the network flags: server.listen() throws on anything
+  // outside 1-65535 instead of reporting it, so a typo must not get that far.
+  return validPort(n) ? n : undefined;
 }
 
 function seedTimeFrom(raw: string | undefined): number | undefined {
