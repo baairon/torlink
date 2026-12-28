@@ -21,6 +21,9 @@ const isHigh = (c: number): boolean => c >= 0xd800 && c <= 0xdbff;
 const isLow = (c: number): boolean => c >= 0xdc00 && c <= 0xdfff;
 const clamp = (value: string, cursor: number): number =>
   Math.max(0, Math.min(value.length, cursor));
+// True when index i falls between the two halves of a surrogate pair.
+const insidePair = (value: string, i: number): boolean =>
+  isLow(value.charCodeAt(i)) && isHigh(value.charCodeAt(i - 1));
 
 // One code point left (or right) of the cursor. Arrow keys and backspace work
 // on what the user sees, and half of a surrogate pair is not a character: it
@@ -29,7 +32,7 @@ const clamp = (value: string, cursor: number): number =>
 export function stepLeft(value: string, cursor: number): number {
   const at = clamp(value, cursor);
   if (at === 0) return 0;
-  if (isLow(value.charCodeAt(at)) && isHigh(value.charCodeAt(at - 1))) return at - 1;
+  if (insidePair(value, at)) return at - 1;
   if (isLow(value.charCodeAt(at - 1)) && at >= 2 && isHigh(value.charCodeAt(at - 2))) return at - 2;
   return at - 1;
 }
@@ -37,7 +40,7 @@ export function stepLeft(value: string, cursor: number): number {
 export function stepRight(value: string, cursor: number): number {
   const at = clamp(value, cursor);
   if (at >= value.length) return value.length;
-  if (isLow(value.charCodeAt(at)) && isHigh(value.charCodeAt(at - 1))) return at + 1;
+  if (insidePair(value, at)) return at + 1;
   if (isHigh(value.charCodeAt(at)) && isLow(value.charCodeAt(at + 1))) return at + 2;
   return at + 1;
 }
@@ -47,7 +50,7 @@ export function deleteBefore(value: string, cursor: number): Edit {
   if (at === 0) return { value, cursor: at };
   const start = stepLeft(value, at);
   // A cursor inside a pair deletes the whole code point it sits in.
-  const end = isLow(value.charCodeAt(at)) && isHigh(value.charCodeAt(at - 1)) ? at + 1 : at;
+  const end = insidePair(value, at) ? at + 1 : at;
   return { value: value.slice(0, start) + value.slice(end), cursor: start };
 }
 
@@ -55,7 +58,7 @@ export function deleteAt(value: string, cursor: number): Edit {
   const at = clamp(value, cursor);
   if (at === value.length) return { value, cursor: at };
   const end = stepRight(value, at);
-  const start = isLow(value.charCodeAt(at)) && isHigh(value.charCodeAt(at - 1)) ? at - 1 : at;
+  const start = insidePair(value, at) ? at - 1 : at;
   return { value: value.slice(0, start) + value.slice(end), cursor: start };
 }
 
@@ -96,6 +99,35 @@ export function insertAt(value: string, cursor: number, text: string): Edit {
 }
 
 const CURSOR = " ";
+
+interface View {
+  before: string;
+  at: string;
+  after: string;
+}
+
+// The three runs the field draws: the text left of the cursor, the character
+// under it, and the text to its right, windowed so the cursor stays visible in
+// `width` columns with one character of context after it. Every cut sits on a
+// code point boundary, because half of a surrogate pair draws as a replacement
+// glyph: the character under the cursor is taken whole, and a window edge that
+// lands inside a pair gives that character up, so the window only gets
+// narrower, never wider.
+export function viewOf(value: string, cursor: number, width?: number): View {
+  const clamped = clamp(value, cursor);
+  const at = insidePair(value, clamped) ? clamped - 1 : clamped;
+  const viewW = width && width > 0 ? width : Infinity;
+  let start = value.length + 1 > viewW && at >= viewW - 1 ? at - viewW + 2 : 0;
+  let end = Math.min(value.length, start + viewW);
+  if (insidePair(value, start)) start++;
+  if (insidePair(value, end)) end--;
+  const atEnd = stepRight(value, at);
+  return {
+    before: value.slice(start, at),
+    at: at < value.length ? value.slice(at, atEnd) : CURSOR,
+    after: value.slice(atEnd, Math.max(atEnd, end)),
+  };
+}
 
 export function TextField({
   isDisabled = false,
@@ -227,29 +259,12 @@ export function TextField({
     return <Text inverse>{CURSOR}</Text>;
   }
 
-  // Compute a viewport window that keeps the cursor visible.
-  // The cursor char itself always occupies 1 column inside the viewport.
-  const viewW = width && width > 0 ? width : Infinity;
-  let viewStart = 0;
-  if (value.length + 1 > viewW) {
-    // Ensure cursor position is visible: keep at least 1 char of context
-    // after the cursor when possible.
-    const cursorScreenPos = cursor; // 0-indexed position in full string
-    if (cursorScreenPos >= viewW - 1) {
-      viewStart = cursorScreenPos - viewW + 2;
-    }
-  }
-  const viewEnd = viewStart + viewW;
-
-  const before = value.slice(Math.max(viewStart, 0), cursor);
-  const atChar = value[cursor] ?? CURSOR;
-  const after =
-    cursor < value.length ? value.slice(cursor + 1, Math.min(value.length, viewEnd)) : "";
+  const view = viewOf(value, cursor, width);
   return (
     <Text>
-      {before}
-      <Text inverse>{atChar}</Text>
-      {after}
+      {view.before}
+      <Text inverse>{view.at}</Text>
+      {view.after}
     </Text>
   );
 }

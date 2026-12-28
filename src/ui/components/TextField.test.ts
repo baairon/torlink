@@ -1,5 +1,17 @@
-import { describe, it, expect } from "vitest";
-import { deleteAt, deleteBefore, deleteWordAfter, stepLeft, stepRight, wordLeft, wordRight } from "./TextField";
+import { createElement } from "react";
+import { describe, it, expect, vi } from "vitest";
+import { KEY, renderUI } from "../testHarness";
+import {
+  TextField,
+  deleteAt,
+  deleteBefore,
+  deleteWordAfter,
+  stepLeft,
+  stepRight,
+  viewOf,
+  wordLeft,
+  wordRight,
+} from "./TextField";
 
 describe("wordLeft", () => {
   it("jumps to the start of the previous word, crossing runs of spaces", () => {
@@ -103,6 +115,56 @@ describe("surrogate safety", () => {
         expect(wellFormed(deleteBefore(value, cursor).value)).toBe(true);
         expect(wellFormed(deleteAt(value, cursor).value)).toBe(true);
       }
+    }
+  });
+});
+
+describe("viewOf", () => {
+  it("draws an emoji under the cursor whole", () => {
+    expect(viewOf("🎬abc", 0)).toEqual({ before: "", at: "🎬", after: "abc" });
+    expect(viewOf("a🎬b", 1)).toEqual({ before: "a", at: "🎬", after: "b" });
+  });
+
+  it("draws plain text one character under the cursor, and a blank cell at the end", () => {
+    expect(viewOf("abc", 1)).toEqual({ before: "a", at: "b", after: "c" });
+    expect(viewOf("abc", 3)).toEqual({ before: "abc", at: " ", after: "" });
+  });
+
+  it("follows the cursor in a narrow window, one character of context after it", () => {
+    expect(viewOf("abcdefgh", 1, 4)).toEqual({ before: "a", at: "b", after: "cd" });
+    expect(viewOf("abcdefgh", 6, 4)).toEqual({ before: "ef", at: "g", after: "h" });
+    expect(viewOf("abcdefgh", 8, 4)).toEqual({ before: "gh", at: " ", after: "" });
+  });
+
+  it("gives up an emoji a window edge would split", () => {
+    expect(viewOf("ab🎬cd", 5, 4)).toEqual({ before: "c", at: "d", after: "" });
+    expect(viewOf("abc🎬", 0, 4)).toEqual({ before: "", at: "a", after: "bc" });
+  });
+
+  it("never draws a lone surrogate, and never more than the width", () => {
+    for (const value of ["🎬abc", "a🎬b", "🎬🎬", "日本🎬", "ab🎬cd🎬", "ok"]) {
+      for (const width of [undefined, 2, 3, 4, 5]) {
+        for (let cursor = 0; cursor <= value.length; cursor++) {
+          const { before, at, after } = viewOf(value, cursor, width);
+          expect(wellFormed(before) && wellFormed(at) && wellFormed(after)).toBe(true);
+          if (width !== undefined) expect((before + at + after).length).toBeLessThanOrEqual(width);
+        }
+      }
+    }
+  });
+});
+
+describe("TextField", () => {
+  it("keeps an emoji whole when the cursor moves onto it", async () => {
+    const ui = renderUI(createElement(TextField, { defaultValue: "a🎬" }));
+    try {
+      await vi.waitFor(() => expect(ui.frame()).toContain("a🎬"));
+      ui.press(`${KEY.esc}[D`); // left arrow
+      await vi.waitFor(() => expect(ui.rawFrame()).toContain(`${KEY.esc}[7m🎬`));
+      expect(wellFormed(ui.rawFrame())).toBe(true);
+      expect(ui.frame().trim()).toBe("a🎬");
+    } finally {
+      ui.unmount();
     }
   });
 });
