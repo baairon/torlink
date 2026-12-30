@@ -1,18 +1,4 @@
-const TRACKERS = [
-  "udp://tracker.opentrackr.org:1337/announce",
-  "udp://open.demonii.com:1337/announce",
-  "udp://tracker.openbittorrent.com:6969/announce",
-  "udp://tracker.torrent.eu.org:451/announce",
-  "udp://exodus.desync.com:6969/announce",
-  "udp://open.stealth.si:80/announce",
-  "udp://tracker.dler.org:6969/announce",
-  // HTTP(S) endpoints so peer discovery still works where UDP is blocked or
-  // mangled (VPN exit nodes, strict NATs): DHT and udp:// are both UDP.
-  "http://tracker.opentrackr.org:1337/announce",
-  "http://tracker.openbittorrent.com:80/announce",
-  "http://tracker.dler.org:6969/announce",
-  "https://tracker.tamersunion.org:443/announce",
-];
+import { DEFAULT_TRACKERS } from "./public-trackers";
 
 // extraTrackers come first and win on duplicates: a torrent that carries its own
 // announce list means that list, and the public defaults are only a fallback.
@@ -21,7 +7,7 @@ export function buildMagnet(
   infoHash: string,
   name: string,
   extraTrackers: string[] = [],
-  fallback: readonly string[] = TRACKERS,
+  fallback: readonly string[] = DEFAULT_TRACKERS,
 ): string {
   const dn = encodeURIComponent(name);
   const seen = new Set<string>();

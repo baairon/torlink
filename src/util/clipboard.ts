@@ -115,7 +115,7 @@ async function writeNative(text: string): Promise<boolean> {
 
 // Terminals cap the payload they will accept. A silently truncated paste is
 // worse than no paste, so anything past the cap is left to the helper binaries.
-// A magnet with every default tracker is well under 2 KB.
+// A magnet with every default tracker is well within this cap.
 const OSC52_MAX_BASE64 = 100_000;
 
 function ttyStream(): NodeJS.WriteStream | null {

@@ -5,6 +5,7 @@ import path from "node:path";
 
 import { createTorrentFor, torrentOptions, torrentPathFor } from "./create";
 import { magnetFromTorrentBytes } from "../sources/torrentFile";
+import { DEFAULT_TRACKERS } from "../sources/public-trackers";
 
 async function fixture(): Promise<string> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "torlink-create-"));
@@ -16,11 +17,16 @@ async function fixture(): Promise<string> {
 }
 
 describe("torrentOptions", () => {
-  // create-torrent supplies its own announce list when given none, so passing
-  // an empty array would replace a working default with nothing.
-  it("omits announce entirely rather than passing an empty list", () => {
-    expect(torrentOptions([])).toEqual({});
-    expect(torrentOptions(["udp://t.test:1337"])).toEqual({ announce: ["udp://t.test:1337"] });
+  it("uses the public defaults when the caller has no trackers", () => {
+    expect(torrentOptions([])).toEqual({ announce: DEFAULT_TRACKERS });
+  });
+
+  it("puts the caller's trackers ahead of the public defaults and drops duplicates", () => {
+    const own = "udp://t.test:1337";
+    const dupe = DEFAULT_TRACKERS[0];
+    expect(torrentOptions([own, dupe, own])).toEqual({
+      announce: [own, dupe, ...DEFAULT_TRACKERS.slice(1)],
+    });
   });
 });
 

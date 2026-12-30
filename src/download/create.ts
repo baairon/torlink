@@ -16,6 +16,7 @@ import path from "node:path";
 
 import { magnetFromTorrentBytes } from "../sources/torrentFile";
 import type { ParsedMagnet } from "../sources/magnet";
+import { DEFAULT_TRACKERS } from "../sources/public-trackers";
 
 export interface CreatedTorrent extends ParsedMagnet {
   // The bencoded .torrent, and where it was written.
@@ -27,11 +28,18 @@ export interface CreatedTorrent extends ParsedMagnet {
 }
 
 // A torrent with no announce list is a DHT-only torrent, which works but is
-// slower to be found and invisible to anything watching a tracker. The caller's
-// configured trackers are used when it has some; create-torrent supplies its
-// own defaults otherwise.
-export function torrentOptions(announce: string[]): { announce?: string[] } {
-  return announce.length > 0 ? { announce } : {};
+// slower to be found and invisible to anything watching a tracker. Announce
+// to the caller's trackers and torlink's public defaults so the .torrent can
+// be found wherever torlink itself looks; the caller's list goes first.
+export function torrentOptions(announce: string[]): { announce: string[] } {
+  const seen = new Set<string>();
+  return {
+    announce: [...announce, ...DEFAULT_TRACKERS].filter((tracker) => {
+      if (!tracker || seen.has(tracker)) return false;
+      seen.add(tracker);
+      return true;
+    }),
+  };
 }
 
 // create-torrent is callback-shaped and hashes every piece, so this is the one
